@@ -214,6 +214,29 @@ Ranked, strongest first:
       why: readelf prints basenames in `decodedline`, so our directory-index
       handling is currently unverified, and DWARF 5 changed the indexing base.
 
+### Milestone 1a - the harness, audited against four defects found elsewhere
+
+- [x] Read the oracle's exit status and stderr, and put a floor beside every
+      comparison
+      why: both halves are the same mistake in two places. `readelf` was
+      invoked for stdout alone, so an oracle that printed the right answer
+      and then died counted as agreement; and four of the six comparisons
+      had no non-vacuity floor, so an oracle with nothing to say counted as
+      an oracle that agreed.
+      done: measured both. A wrapper calling the real readelf, echoing its
+      output and then exiting 1 with a message on stderr scored 11 of 11 on
+      every fixture, and the suite printed `118 passed, 0 failed`. Every
+      readelf run goes through one `oracle()` helper now, which records a
+      fault for a nonzero status or anything on stderr, and `oracle_clean`
+      reports it per fixture: the same wrapper gives `158 passed, 11 failed`.
+      For the floors, a binary compiled without `-g` run through the
+      comparator passed 6 of 11 checks, abbrev and cu_names and die_names and
+      subprogram_pcs and line_rows and line_stmt all agreeing about nothing;
+      only the two existing floors objected. There are six floors now and the
+      same binary fails 10. `oracle_clean` still passes on it, correctly:
+      readelf ran and had nothing to report, which is a different result from
+      readelf failing and is counted as one. 118 -> 169 checks.
+
 ### Milestone 2 - constructs we currently decline
 
 - [ ] Disassemble DWARF expressions in `DW_AT_location` / `DW_AT_frame_base`

@@ -181,6 +181,30 @@ def run(cmd):
     p = subprocess.run(cmd, capture_output=True, text=True)
     return p.stdout, p.returncode
 
+# The oracle's own exit status and stderr were both discarded here. A readelf
+# that printed the correct answer and then died -- a wrapper calling the real
+# one and then exiting 1 with a message on stderr -- scored 11 of 11 passes on
+# every fixture, because the only thing read was stdout. Measured, not
+# reasoned about: that is the same defect gitobj had in its 1498-object sweep.
+#
+# Every readelf invocation goes through here now, the faults are collected, and
+# oracle_clean reports them as a check of its own. It is a claim about the
+# authority rather than about DWARF, so it is counted separately from the
+# comparisons it guards.
+oracle_faults = []
+oracle_runs = 0
+
+def oracle(args):
+    global oracle_runs
+    p = subprocess.run(["readelf"] + args + [elf], capture_output=True, text=True)
+    oracle_runs += 1
+    err = p.stderr.strip()
+    if p.returncode != 0 or err:
+        oracle_faults.append("readelf %s exited %d%s" % (
+            " ".join(args), p.returncode,
+            (", stderr: " + err.splitlines()[0]) if err else ""))
+    return p.stdout
+
 # ---- readelf --debug-dump=info
 # binutils still prints the DWARF3-era short spellings for two tags. That is a
 # naming difference between two renderers of the same byte, not a disagreement
@@ -191,7 +215,7 @@ TAG_ALIAS = {
 }
 
 def readelf_info():
-    out, rc = run(["readelf", "--debug-dump=info", elf])
+    out = oracle(["--debug-dump=info"])
     dies, cus = [], []
     tag = None
     for ln in out.splitlines():
@@ -209,7 +233,7 @@ def readelf_info():
             dies.append((tag, v))
             if tag == "DW_TAG_compile_unit":
                 cus.append(v)
-    return cus, dies, rc
+    return cus, dies
 
 # ---- our own --info
 def mine_info():
@@ -284,7 +308,7 @@ def strip_ours(v):
     return v[1:-1] if v.startswith('"') and v.endswith('"') else v
 
 def readelf_subs():
-    out, _ = run(["readelf", "--debug-dump=info", elf])
+    out = oracle(["--debug-dump=info"])
     return addr_triples(out, RE_DIE, RE_ATTR, strip_readelf)
 
 def mine_subs():
@@ -350,7 +374,7 @@ def abbrev_records(text, tab_re, decl_re, attr_prefix):
     return recs
 
 def readelf_abbrev():
-    out, _ = run(["readelf", "--debug-dump=abbrev", elf])
+    out = oracle(["--debug-dump=abbrev"])
     return abbrev_records(out,
                           r"\s*Number TAG \((0x[0-9a-f]+|\d+)\)",
                           r"\s+(\d+)\s+(\S+)\s+\[(no children|has children)\]\s*$",
@@ -367,7 +391,7 @@ def mine_abbrev():
 # Row layout: "file  line  0xaddr  [view]  [x]". The trailing x is the Stmt
 # column; a numeric last field is the View column, meaning is_stmt is clear.
 def readelf_lines():
-    out, rc = run(["readelf", "--debug-dump=decodedline", elf])
+    out = oracle(["--debug-dump=decodedline"])
     rows, stmt = [], []
     for ln in out.splitlines():
         m = re.match(r"^(\S+)\s+(\d+|-)\s+(0x[0-9a-f]+)", ln)
@@ -377,7 +401,7 @@ def readelf_lines():
         rows.append((f, l, int(a, 16)))
         if l != "-":
             stmt.append((f, l, int(a, 16), ln.split()[-1] == "x"))
-    return rows, stmt, rc
+    return rows, stmt
 
 def mine_lines():
     out, rc = run([dd, "--line", elf])
@@ -417,11 +441,28 @@ def report(check, a, b, kind="set"):
 rabbrev = readelf_abbrev()
 mabbrev, marc = mine_abbrev()
 if not only_abbrev:
-    rcus, rdies, rrc = readelf_info()
+    rcus, rdies = readelf_info()
     mcus, mdies, mrc = mine_info()
-    rrows, rstmt, _ = readelf_lines()
+    rrows, rstmt = readelf_lines()
     mrows, mstmt, mlrc = mine_lines()
     rsubs, msubs = readelf_subs(), mine_subs()
+
+# Two empty lists are equal, so every comparison in this file needs a floor
+# beside it or "readelf said nothing" is indistinguishable from "readelf said
+# the same thing". Only two of the six comparisons had one. Measured on a
+# binary compiled without -g: six of the eleven checks passed, abbrev and
+# cu_names and die_names and subprogram_pcs and line_rows and line_stmt all
+# agreeing about nothing, with only the two existing floors objecting.
+#
+# Every fixture here is a real binary with debug information in it, so an
+# empty list from readelf means the extractor broke, the file is the wrong
+# one, or the oracle is not running.
+def floor(check, got, what):
+    if not got:
+        print("FAIL %s %s (readelf found no %s)" % (name, check, what))
+        return 1
+    print("ok   %s %s (%d)" % (name, check, len(got)))
+    return 0
 
 bad = 0
 if marc != 0:
@@ -429,15 +470,13 @@ if marc != 0:
 else:
     print("ok   %s abbrev_exit" % name)
 bad += report("abbrev", rabbrev, mabbrev, "declaration lines")
-# Both tools printing nothing is agreement that proves nothing: a missing
-# .debug_abbrev, a regex that stopped matching, or an extractor pointed at the
-# wrong file all read as a pass. Every binary here has an abbrev section, so
-# readelf finding no declaration means the extractor broke.
-if not rabbrev:
-    print("FAIL %s abbrev_nonempty (readelf found no abbrev declarations)" % name)
+bad += floor("abbrev_nonempty", rabbrev, "abbrev declarations")
+if oracle_faults:
+    print("FAIL %s oracle_clean (%s)" % (name, "; ".join(oracle_faults[:3])))
     bad += 1
 else:
-    print("ok   %s abbrev_nonempty (%d)" % (name, len(rabbrev)))
+    print("ok   %s oracle_clean (%d readelf runs, exit 0, stderr empty)"
+          % (name, oracle_runs))
 if only_abbrev:
     sys.exit(1 if bad else 0)
 
@@ -450,18 +489,15 @@ if mlrc != 0:
 else:
     print("ok   %s line_exit" % name)
 bad += report("cu_names", rcus, mcus, "CUs")
+bad += floor("cu_names_nonempty", rcus, "compilation units")
 bad += report("die_names", sorted(rdies), sorted(mdies), "named DIEs")
+bad += floor("die_names_nonempty", rdies, "named DIEs")
 bad += report("subprogram_pcs", rsubs, msubs, "subprograms")
-# A comparison of two empty lists agrees and proves nothing. Every fixture
-# here is compiled from C with at least a main, so zero subprograms means the
-# extractor stopped working rather than that the binary has none.
-if not rsubs:
-    print("FAIL %s subprogram_pcs_nonempty (readelf found no subprograms)" % name)
-    bad += 1
-else:
-    print("ok   %s subprogram_pcs_nonempty (%d)" % (name, len(rsubs)))
+bad += floor("subprogram_pcs_nonempty", rsubs, "subprograms")
 bad += report("line_rows", rrows, mrows, "rows")
+bad += floor("line_rows_nonempty", rrows, "line-table rows")
 bad += report("line_stmt", rstmt, mstmt, "rows")
+bad += floor("line_stmt_nonempty", rstmt, "is_stmt rows")
 sys.exit(1 if bad else 0)
 PY
 

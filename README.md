@@ -73,13 +73,31 @@ binary with debug info if one exists, then for each one extracts and compares:
 | (`DW_TAG_*`, `DW_AT_name`) over the whole DIE tree | `--debug-dump=info` | `--info` |
 | (name, `DW_AT_low_pc`, `DW_AT_high_pc`) per subprogram | `--debug-dump=info` | `--info` |
 | every abbreviation declaration: offset, code, tag, children, (attribute, form, implicit value) | `--debug-dump=abbrev` | `--abbrev` |
+| (file, line, address) per line-table row | `--debug-dump=decodedline` | `--line` |
+| is_stmt per row | `--debug-dump=decodedline` | `--line` |
 
 2778 abbreviation declaration lines across the eleven binaries agree with
 binutils. The number is here because the commit that added the comparison
 claimed 2673 in its message, a figure written down rather than measured; the
-suite prints the per-binary counts and they add up to 2778.
-| (file, line, address) per line-table row | `--debug-dump=decodedline` | `--line` |
-| is_stmt per row | `--debug-dump=decodedline` | `--line` |
+suite prints the per-binary counts and they add up to 2778. Those last two
+rows used to sit below this paragraph, outside the table, so markdown
+rendered them as a stray line of pipes.
+
+Beside each of those six comparisons is a floor asserting readelf found
+something to compare, because two empty lists are equal and the comparison
+cannot tell "readelf said the same thing" from "readelf said nothing". Only
+abbrev and subprogram_pcs had one. Measured on a binary compiled without
+`-g`, where `readelf --debug-dump=info` exits 0 and prints almost nothing:
+six of the eleven checks passed, agreeing about nothing, and the two existing
+floors were the only objection. There are six floors now.
+
+Separately, `oracle_clean` reads readelf's exit status and its stderr, which
+were both discarded. A wrapper that calls the real readelf, prints its
+correct output and then exits 1 with a message on stderr scored 11 of 11 on
+every fixture and the suite reported `118 passed, 0 failed`. The same wrapper
+now gives `158 passed, 11 failed`. "The oracle disagreed", "the oracle had
+nothing to say" and "the oracle died" are three different results and each
+has its own line.
 
 The comparison is on extracted facts as multisets, never on raw text. Those
 two formats share nothing, and diffing them would measure formatting. The
@@ -177,20 +195,21 @@ ok   section-shrink sweep (410 runs over 5 sections, 197 rejected, 0 crashed or 
 ok   non-ELF and missing-debug-info inputs error cleanly
 ok   directory argument errors cleanly
 
-118 passed, 0 failed
+169 passed, 0 failed
 ```
 
-The block above shows 65 of the 118 `ok` lines the suite prints, and its
-total line is two revisions out of date. The 20 missing from it first were the
-`subprogram_pcs` and `subprogram_pcs_nonempty` pairs, one of each per fixture;
-the 33 after that are the `abbrev_exit`, `abbrev` and `abbrev_nonempty` triple
-for the ten fixtures, plus the three the `abbrevsyn` fixture contributes on
-its own. Said here instead of quietly regenerated, because the gap is the
-useful fact: a transcript is evidence only for as long as someone re-pastes
-it, and ten fixtures times eleven checks, plus three, plus five, is the
-arithmetic a reader should be able to do.
+The block above shows 65 of the 169 `ok` lines the suite prints, and its
+total line is three revisions out of date. The 20 missing from it first were
+the `subprogram_pcs` and `subprogram_pcs_nonempty` pairs, one of each per
+fixture; the 33 after that were the `abbrev_exit`, `abbrev` and
+`abbrev_nonempty` triple for the ten fixtures, plus the three the `abbrevsyn`
+fixture contributes on its own; the 51 after that are `oracle_clean` and the
+four new floors. Said here instead of quietly regenerated, because the gap is
+the useful fact: a transcript is evidence only for as long as someone
+re-pastes it, and ten fixtures times sixteen checks, plus four, plus five, is
+the arithmetic a reader should be able to do.
 
-`make test-asan` reruns all 118 under `-fsanitize=address,undefined` (also
+`make test-asan` reruns all 169 under `-fsanitize=address,undefined` (also
 clean). `ASAN_OPTIONS=exitcode=42` is load-bearing there: ASan's default exit
 status on a report is 1, also our own "malformed input" status, so
 without it the harness would wave a real memory error through as a clean
@@ -210,10 +229,10 @@ the probe's own `printf` - and exit 0. With one `realloc` down to `len` after
 the read loop the same read is a `heap-buffer-overflow`, `READ of size 1`,
 `0 bytes after 16928-byte region`, exit 42.
 
-`make overread` is that probe as a gate, counted separately from the 118
+`make overread` is that probe as a gate, counted separately from the 169
 because it is a claim about the sanitizer rather than about DWARF. It is run
 by `make test`. Deleting the `realloc` turns it red and leaves the oracle
-suite reporting `118 passed, 0 failed`, which is the point: nothing else in
+suite reporting its full total, which is the point: nothing else in
 the harness can see the difference between a sanitizer that is watching the
 end of the file and one that is not.
 
@@ -227,7 +246,7 @@ The `wild` row depends on what the machine happens to have installed. Here it
 is a Go binary (`/usr/bin/host-spawn`, 80 CUs, 41409 named DIEs, 122180 line
 rows), decompressed with `objcopy --decompress-debug-sections` first because its
 debug sections are `SHF_COMPRESSED`. On a machine with no such binary the row is
-skipped and the suite reports 107: each fixture contributes 11 checks.
+skipped and the suite reports 153: each fixture contributes 16 checks.
 
 One fixture is not compiled from C at all. `abbrevsyn` is a hand-assembled
 `.debug_abbrev` section with nothing else in the file, and it exists because
@@ -237,7 +256,7 @@ index of a declaration instead of the code it read agreed with readelf on all
 ten real binaries. DWARF imposes no such numbering. The fixture declares code
 5 before code 2, and carries the other constructs no compiler will emit on
 request: an attribute and a tag in the vendor ranges, a form that is not
-allocated at all, and a negative `DW_FORM_implicit_const`. It contributes 3
+allocated at all, and a negative `DW_FORM_implicit_const`. It contributes 4
 checks and is the only place the unknown-code paths are reached when no wild
 binary is installed.
 
