@@ -20,9 +20,30 @@ DD=${DD:-$root/dbginfo}
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT HUP INT TERM
 
+# Two pass counters, because part of the corpus is whatever this machine
+# happens to have installed and part of it is built here from source in this
+# file. g++, clang, gcc's -gdwarf64 and the wild binary found under /usr/bin
+# are all host state: on a machine with none of them the suite used to print a
+# smaller number with nothing to say that it had. That is the defect classv and
+# zstdf both had, and the repair that worked there is this one. The headline is
+# the figure a fresh clone reproduces anywhere gcc exists; the host's own
+# contribution prints on a line of its own.
+#
+# Failures are NOT split. A host input that disagrees with readelf is a
+# failure of this program and belongs in the headline, red where anyone can
+# see it.
 pass=0
 fail=0
-ok()   { pass=$((pass+1)); printf 'ok   %s\n' "$*"; }
+hpass=0
+host_now=0        # set while a host-dependent input is being checked
+# The figure a clone reproduces, written down so the two counters can be gated
+# against each other. 6 core fixtures x 16 checks, plus 4 for abbrevsyn, plus 5
+# robustness checks, plus this check itself. If a host input's passes ever leak
+# into the core counter, or a check is added to a core fixture without the
+# arithmetic being redone, this goes red.
+core_expected=106
+ok()   { if [ "$host_now" -eq 1 ]; then hpass=$((hpass+1)); else pass=$((pass+1)); fi
+         printf 'ok   %s\n' "$*"; }
 bad()  { fail=$((fail+1)); printf 'FAIL %s\n' "$*"; }
 
 [ -x "$DD" ] || { echo "no dbginfo binary at $DD (run make)"; exit 1; }
@@ -85,7 +106,9 @@ build() {   # build NAME CC FLAGS...
 }
 
 bins=""
-add() { bins="$bins $1"; }
+hostbins=""
+add()  { bins="$bins $1"; }
+hadd() { hostbins="$hostbins $1"; }
 S="$work/src"
 add "$(build g5     gcc -g        -O0 "$S/main.c" "$S/lib.c")"
 add "$(build g4     gcc -gdwarf-4 -O0 "$S/main.c" "$S/lib.c")"
@@ -96,7 +119,9 @@ add "$(build tiny   gcc -g        -O0 "$S/tiny.c")"
 # -gdwarf64 (gcc 11+) is the only easy way to get 64-bit DWARF, where every
 # unit length and section offset widens to 8 bytes. Skip it if gcc is older.
 if gcc -gdwarf64 -c -o /dev/null -x c /dev/null 2>/dev/null; then
-	add "$(build d64 gcc -g -gdwarf64 -O0 "$S/main.c" "$S/lib.c")"
+	hadd "$(build d64 gcc -g -gdwarf64 -O0 "$S/main.c" "$S/lib.c")"
+else
+	printf 'SKIP this gcc has no -gdwarf64, so 64-bit DWARF is untested here\n'
 fi
 if command -v g++ >/dev/null; then
 	# C++ is the stress case: ~1200 named DIEs, templates, namespaces,
@@ -116,12 +141,18 @@ int main()
 	return b.get() + v[0] + (int)s.size() + d.f();
 }
 CPP
-	add "$(build cpp5 g++ -g -O0 "$S/cls.cpp")"
+	hadd "$(build cpp5 g++ -g -O0 "$S/cls.cpp")"
+else
+	printf 'SKIP no g++, so templates, namespaces and DW_AT_specification are\n'
+	printf '     untested here\n'
 fi
 if command -v clang >/dev/null; then
 	# clang is worth a row of its own: it is the producer that actually uses
 	# DW_FORM_strx*/addrx*, which gcc only emits for split DWARF.
-	add "$(build c5 clang -g -O0 "$S/main.c" "$S/lib.c")"
+	hadd "$(build c5 clang -g -O0 "$S/main.c" "$S/lib.c")"
+else
+	printf 'SKIP no clang, so DW_FORM_strx/addrx and the str_offsets_base\n'
+	printf '     prescan are untested here\n'
 fi
 
 # A hand-assembled .debug_abbrev, and nothing else in the file.
@@ -544,7 +575,8 @@ if [ "$nbuildfail" -gt 0 ]; then
 	fail=$((fail + nbuildfail))
 fi
 
-for b in $bins $wild $abbrev_only; do
+host_list="$hostbins $wild"
+for b in $bins $abbrev_only $hostbins $wild; do
 	[ -n "$b" ] || continue
 	mode=""
 	[ "$b" = "$abbrev_only" ] && mode="abbrev"
@@ -553,7 +585,10 @@ for b in $bins $wild $abbrev_only; do
 	echo "$out"
 	nok=$(printf '%s\n' "$out" | grep -c '^ok  ')
 	nbad=$(printf '%s\n' "$out" | grep -c '^FAIL')
-	pass=$((pass + nok))
+	case " $host_list " in
+	*" $b "*) hpass=$((hpass + nok)) ;;
+	*)        pass=$((pass + nok)) ;;
+	esac
 	fail=$((fail + nbad))
 	# cmp.py's status was discarded and its traceback goes to stderr, so a
 	# Python exception -- readelf absent, a regex that stopped matching a
@@ -769,6 +804,21 @@ rc=$?
 if [ "$rc" -le 1 ]; then ok "directory argument errors cleanly"
 else bad "directory argument -> exit $rc"; fi
 
+# Gate the two counters against each other. The literal above is the number
+# this file expects to produce from inputs it builds itself, so a host input
+# counted in the wrong column, or a new check on a core fixture, moves one side
+# of this and not the other.
+if [ "$((pass + 1))" -eq "$core_expected" ]; then
+	ok "core total ($core_expected checks from inputs built here)"
+else
+	bad "core total: counted $((pass + 1)), expected $core_expected"
+fi
+
+# Printed whether or not the host contributed anything, and never folded into
+# the headline. A clone on a machine with only gcc and no third-party binary
+# with debug info in it prints 0 here, and the two lines together say so.
 echo
+printf 'plus %d passed from inputs this machine happens to have:%s\n' \
+	"$hpass" "$(for b in $host_list; do printf ' %s' "$b"; done)"
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]

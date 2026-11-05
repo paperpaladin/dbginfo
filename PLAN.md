@@ -236,6 +236,30 @@ Ranked, strongest first:
       same binary fails 10. `oracle_clean` still passes on it, correctly:
       readelf ran and had nothing to report, which is a different result from
       readelf failing and is counted as one. 118 -> 169 checks.
+- [x] Split the headline from the passes that arrive with the machine
+      why: four of the eleven inputs are host state, not corpus. `-gdwarf64`
+      needs gcc 11, `cpp5` needs g++, `c5` needs clang, and `wild` is
+      whatever third-party binary with debug info is installed. Only the
+      last had a skip message, so a machine missing the other three printed a
+      smaller total with nothing in the output saying which checks had not
+      run. That is what `classv` and `zstdf` were each found doing.
+      done: measured first, by forcing the four conditions false. The old
+      suite printed `105 passed, 0 failed` there against 169 here, so 64
+      checks and 38 per cent of the headline came from the host, 48 of them
+      silently. The headline is now the 106 checks this file builds from
+      source, which a clone reproduces on any machine with gcc; the host's
+      contribution prints on its own line, 64 here and 0 there, and each of
+      the four inputs prints a SKIP naming what went untested. Failures are
+      not split: a host input that disagrees with readelf belongs in the
+      headline.
+      `core total` gates the two counters against a literal written beside
+      them, which is also the check that a core fixture cannot gain a check
+      without the arithmetic being redone. Watched red by deleting the line
+      that routes a host input's passes: `FAIL core total: counted 170,
+      expected 106`.
+      The last line of output is still exactly `N passed, M failed`, because
+      `.portfolio/extract.py` matches it with `re.fullmatch`; the `plus` line
+      sits above it and matches no shape that script looks for.
 
 ### Milestone 2 - constructs we currently decline
 
