@@ -800,6 +800,7 @@ int main(void) { return 0; }
 EOF
 junk_ok=1
 njunk=0
+accepted=0
 for j in empty text random stub nodebug; do
 	[ -f "$work/$j" ] || continue
 	njunk=$((njunk+1))
@@ -808,19 +809,31 @@ for j in empty text random stub nodebug; do
 	if [ "$rc" -gt 1 ]; then
 		echo "       $j -> exit $rc"
 		junk_ok=0
+	elif [ "$rc" -eq 0 ]; then
+		# Exit 0 means we read the file and had nothing to object to,
+		# which for a file that is not an ELF at all is a wrong answer
+		# rather than a diagnostic. None of these five is parseable:
+		# four are malformed and the fifth has no .debug_abbrev.
+		echo "       $j -> exit 0, accepted with no diagnostic"
+		accepted=$((accepted+1))
 	fi
 done
 njunk=$((njunk+1))
 timeout 10 "$DD" --all "$work/does-not-exist" >/dev/null 2>&1
 [ $? -eq 1 ] || junk_ok=0
-# The count is here because the line used to say only that the inputs errored
-# cleanly, so an input that failed to be created, or was dropped from the
-# list, left the same reassuring sentence behind. 6 is the literal: five files
-# plus the path that does not exist.
+# Two literals, because this line forbade without requiring. It asserted only
+# that nothing exited above 1, so a refusal silently becoming an acceptance
+# passed it: making the bad-magic path print its message and exit 0 left the
+# suite reporting 118 passed, 0 failed. A refusal and a wrong answer are
+# different results. The count is the other half: an input that failed to be
+# created, or was dropped from the list, used to leave the same reassuring
+# sentence behind. 6 is five files plus the path that does not exist.
 if [ "$njunk" -ne 6 ]; then
 	bad "non-ELF inputs: $njunk of 6 were available to run"
+elif [ "$accepted" -ne 0 ]; then
+	bad "non-ELF inputs: $accepted of $njunk exited 0 instead of refusing"
 elif [ "$junk_ok" -eq 1 ]; then
-	ok "non-ELF and missing-debug-info inputs error cleanly ($njunk inputs)"
+	ok "non-ELF and missing-debug-info inputs all refuse, exit 1 ($njunk inputs)"
 else
 	bad "non-ELF input did not error cleanly"
 fi
