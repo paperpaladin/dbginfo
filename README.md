@@ -192,22 +192,26 @@ ok   wild line_stmt (119084 rows)
 ok   truncation sweep (804 runs over 201 prefixes, 804 rejected, 0 crashed or hung)
 ok   corruption sweep (840 runs inside .debug_* sections, 196 rejected, 0 crashed or hung)
 ok   section-shrink sweep (410 runs over 5 sections, 197 rejected, 0 crashed or hung)
-ok   non-ELF and missing-debug-info inputs error cleanly
+ok   non-ELF and missing-debug-info inputs error cleanly (6 inputs)
+ok   harness_floors_fire (9 FAIL, exit 1, at least 6 required)
+ok   harness_report_fires (6 FAIL, exit 1, at least 6 required)
+ok   harness_exit_checks_fire (9 FAIL, exit 1, at least 9 required)
+ok   harness_oracle_fires (1 FAIL, exit 1, at least 1 required)
 ok   directory argument errors cleanly
-ok   core total (106 checks from inputs built here)
+ok   core total (117 checks from inputs built here)
 
-plus 64 passed from inputs this machine happens to have: d64 cpp5 c5 wild
-106 passed, 0 failed
+plus 68 passed from inputs this machine happens to have: d64 cpp5 c5 wild
+117 passed, 0 failed
 ```
 
-Two numbers, and which one is which matters more than either. 170 checks ran.
-106 of them come from inputs this file builds from source, and that is the
+Two numbers, and which one is which matters more than either. 185 checks ran.
+117 of them come from inputs this file builds from source, and that is the
 headline, because it is the figure a fresh clone reproduces on any machine
-with gcc. The other 64 come from four inputs that are host state: `-gdwarf64`
+with gcc. The other 68 come from four inputs that are host state: `-gdwarf64`
 needs gcc 11, `cpp5` needs g++, `c5` needs clang, and `wild` is whatever
 third-party binary with debug info the machine happens to ship. Each of the
 four prints a `SKIP` naming what went untested when it is absent, and the
-`plus` line is printed whether the host contributed 64 or 0.
+`plus` line is printed whether the host contributed 68 or 0.
 
 It used to be one number. On a machine with only gcc, the same suite printed
 `105 passed, 0 failed` against this machine's 169, measured by forcing the
@@ -216,22 +220,39 @@ only the wild row had a skip message. That is 38 per cent of the headline
 arriving with the host, which is what `classv` and `zstdf` were each found
 doing. `core total` gates the two counters against each other against a
 literal written beside them in `t/run.sh`: deleting the line that routes a
-host input's passes into the host counter gives `FAIL core total: counted 170,
-expected 106`.
+host input's passes into the host counter gives `FAIL core total: counted 181,
+expected 117`.
 
-The block above shows 65 of the 170 `ok` lines the suite prints, and its
-total line is four revisions out of date. The 20 missing from it first were
+The four `harness_` lines run the comparator's own assertions against inputs
+chosen to make them fail, and each requires both a minimum number of `FAIL`
+lines and a nonzero exit status. The floors go against a binary compiled
+without `-g`; `report` goes against a stand-in for dbginfo that prints nothing
+and exits 0; the three exit-status checks go against one that prints nothing
+and exits 1; `oracle_clean` goes against a readelf that answers correctly and
+then dies. They are there because a green line is a claim that an assertion
+ran and agreed, and nothing else in the file can tell that from an assertion
+that no longer fires.
+
+Each per-binary block is also counted against a literal, 16 checks for a real
+binary and 4 for the abbrev-only fixture. The guard that was there before only
+noticed a comparator run that produced *nothing*, so one that quietly stopped
+emitting four of its sixteen checks moved the totals and nothing compared the
+totals to anything.
+
+The block above shows 65 of the 185 `ok` lines the suite prints, and its
+total line is five revisions out of date. The 20 missing from it first were
 the `subprogram_pcs` and `subprogram_pcs_nonempty` pairs, one of each per
 fixture; the 33 after that were the `abbrev_exit`, `abbrev` and
 `abbrev_nonempty` triple for the ten fixtures, plus the three the `abbrevsyn`
 fixture contributes on its own; the 51 after that were `oracle_clean` and the
-four floors; the last is `core total` itself. Said here instead of quietly
-regenerated, because the gap is the useful fact: a transcript is evidence only
-for as long as someone re-pastes it, and ten fixtures times sixteen checks,
-plus four for `abbrevsyn`, plus five robustness checks, plus one, is the
-arithmetic a reader should be able to do.
+four floors; the last 16 are `check_count` per binary, the four `harness_`
+lines and `core total`. Said here instead of quietly regenerated, because the
+gap is the useful fact: a transcript is evidence only for as long as someone
+re-pastes it, and ten fixtures times seventeen checks, plus five for
+`abbrevsyn`, plus five robustness checks, plus four harness self-checks, plus
+one, is the arithmetic a reader should be able to do.
 
-`make test-asan` reruns all 170 under `-fsanitize=address,undefined` (also
+`make test-asan` reruns all 185 under `-fsanitize=address,undefined` (also
 clean). `ASAN_OPTIONS=exitcode=42` is load-bearing there: ASan's default exit
 status on a report is 1, also our own "malformed input" status, so
 without it the harness would wave a real memory error through as a clean
@@ -251,7 +272,7 @@ the probe's own `printf` - and exit 0. With one `realloc` down to `len` after
 the read loop the same read is a `heap-buffer-overflow`, `READ of size 1`,
 `0 bytes after 16928-byte region`, exit 42.
 
-`make overread` is that probe as a gate, counted separately from the 170
+`make overread` is that probe as a gate, counted separately from the 185
 because it is a claim about the sanitizer rather than about DWARF. It is run
 by `make test`. Deleting the `realloc` turns it red and leaves the oracle
 suite reporting its full total, which is the point: nothing else in
@@ -268,8 +289,8 @@ The `wild` row depends on what the machine happens to have installed. Here it
 is a Go binary (`/usr/bin/host-spawn`, 80 CUs, 41409 named DIEs, 122180 line
 rows), decompressed with `objcopy --decompress-debug-sections` first because its
 debug sections are `SHF_COMPRESSED`. It is the strongest oracle here and the
-least reproducible, which is why its 16 checks are in the host counter rather
-than the headline. Each fixture contributes 16 checks.
+least reproducible, which is why its 17 checks are in the host counter rather
+than the headline. Each fixture contributes 17 checks.
 
 One fixture is not compiled from C at all. `abbrevsyn` is a hand-assembled
 `.debug_abbrev` section with nothing else in the file, and it exists because
@@ -279,7 +300,7 @@ index of a declaration instead of the code it read agreed with readelf on all
 ten real binaries. DWARF imposes no such numbering. The fixture declares code
 5 before code 2, and carries the other constructs no compiler will emit on
 request: an attribute and a tag in the vendor ranges, a form that is not
-allocated at all, and a negative `DW_FORM_implicit_const`. It contributes 4
+allocated at all, and a negative `DW_FORM_implicit_const`. It contributes 5
 checks and is the only place the unknown-code paths are reached when no wild
 binary is installed.
 

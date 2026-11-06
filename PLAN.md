@@ -260,6 +260,27 @@ Ranked, strongest first:
       The last line of output is still exactly `N passed, M failed`, because
       `.portfolio/extract.py` matches it with `re.fullmatch`; the `plus` line
       sits above it and matches no shape that script looks for.
+- [x] Run the harness's own assertions against inputs chosen to fail them, and
+      count the checks each binary produced against a literal
+      why: a green line is a claim that an assertion ran and agreed, and
+      nothing in the file could tell that from an assertion that no longer
+      fires at all. Both defences are from the `derx` work, where twenty
+      harness mutations left ten runs reporting a full pass.
+      done: four `harness_` checks. The floors go against a binary compiled
+      without `-g`, `report` against a stand-in for dbginfo that prints
+      nothing and exits 0, the three exit-status checks against one that
+      prints nothing and exits 1, and `oracle_clean` against a readelf that
+      answers correctly and then dies. Each requires a minimum number of FAIL
+      lines AND a nonzero exit status, which are two separate claims: forcing
+      cmp.py to exit 0 unconditionally survived everything else, because the
+      only reader of that status is a guard consulted when there are no FAIL
+      lines.
+      Per-binary check counts against a literal, 16 for a real binary and 4
+      for the abbrev-only fixture. The existing guard noticed only a
+      comparator run that produced nothing at all. The junk-input line now
+      prints how many inputs it had, against a literal of 6, because it used
+      to print the same reassuring sentence whether it ran five inputs or one.
+      117 core checks, 68 from the host, 185 run.
 
 ### Milestone 2 - constructs we currently decline
 

@@ -37,11 +37,11 @@ fail=0
 hpass=0
 host_now=0        # set while a host-dependent input is being checked
 # The figure a clone reproduces, written down so the two counters can be gated
-# against each other. 6 core fixtures x 16 checks, plus 4 for abbrevsyn, plus 5
-# robustness checks, plus this check itself. If a host input's passes ever leak
+# against each other. 6 core fixtures x 17 checks, plus 5 for abbrevsyn, plus 5
+# robustness checks, plus 4 harness self-checks, plus this check itself. If a host input's passes ever leak
 # into the core counter, or a check is added to a core fixture without the
 # arithmetic being redone, this goes red.
-core_expected=106
+core_expected=117
 ok()   { if [ "$host_now" -eq 1 ]; then hpass=$((hpass+1)); else pass=$((pass+1)); fi
          printf 'ok   %s\n' "$*"; }
 bad()  { fail=$((fail+1)); printf 'FAIL %s\n' "$*"; }
@@ -586,10 +586,27 @@ for b in $bins $abbrev_only $hostbins $wild; do
 	nok=$(printf '%s\n' "$out" | grep -c '^ok  ')
 	nbad=$(printf '%s\n' "$out" | grep -c '^FAIL')
 	case " $host_list " in
+	*" $b "*) host_now=1 ;;
+	*)        host_now=0 ;;
+	esac
+	case " $host_list " in
 	*" $b "*) hpass=$((hpass + nok)) ;;
 	*)        pass=$((pass + nok)) ;;
 	esac
 	fail=$((fail + nbad))
+	# A harness cannot otherwise tell a run that checked everything from a
+	# run that checked part of it. The guard below only ever noticed a run
+	# that produced NOTHING, so a cmp.py that stopped emitting four of its
+	# checks for one binary was invisible: the totals moved and nothing
+	# compared them to anything. The expected count is a literal here.
+	want=16
+	[ -n "$mode" ] && want=4
+	if [ "$((nok + nbad))" -eq "$want" ]; then
+		ok "$b check_count ($want)"
+	else
+		bad "$b check_count: ran $((nok + nbad)) checks, expected $want"
+	fi
+	host_now=0
 	# cmp.py's status was discarded and its traceback goes to stderr, so a
 	# Python exception -- readelf absent, a regex that stopped matching a
 	# format change, an IndexError -- produced empty stdout, added ZERO
@@ -781,8 +798,10 @@ gcc -x c -o "$work/nodebug" - <<'EOF' 2>/dev/null
 int main(void) { return 0; }
 EOF
 junk_ok=1
+njunk=0
 for j in empty text random stub nodebug; do
 	[ -f "$work/$j" ] || continue
+	njunk=$((njunk+1))
 	timeout 10 "$DD" --all "$work/$j" >/dev/null 2>&1
 	rc=$?
 	if [ "$rc" -gt 1 ]; then
@@ -790,13 +809,94 @@ for j in empty text random stub nodebug; do
 		junk_ok=0
 	fi
 done
+njunk=$((njunk+1))
 timeout 10 "$DD" --all "$work/does-not-exist" >/dev/null 2>&1
 [ $? -eq 1 ] || junk_ok=0
-if [ "$junk_ok" -eq 1 ]; then
-	ok "non-ELF and missing-debug-info inputs error cleanly"
+# The count is here because the line used to say only that the inputs errored
+# cleanly, so an input that failed to be created, or was dropped from the
+# list, left the same reassuring sentence behind. 6 is the literal: five files
+# plus the path that does not exist.
+if [ "$njunk" -ne 6 ]; then
+	bad "non-ELF inputs: $njunk of 6 were available to run"
+elif [ "$junk_ok" -eq 1 ]; then
+	ok "non-ELF and missing-debug-info inputs error cleanly ($njunk inputs)"
 else
 	bad "non-ELF input did not error cleanly"
 fi
+
+# --------------------------------------------- the harness's own assertions
+# Every green line above is a claim that an assertion ran and agreed. Nothing
+# in the file could tell that apart from an assertion that no longer fires at
+# all: derx broke its harness twenty ways and ten of them left the suite
+# reporting a full pass. So three of the comparator's own assertions are run
+# here against inputs chosen to make them fail, and each has to produce FAIL
+# lines or this goes red.
+# The exit status is read as well as the FAIL lines, because they are two
+# separate claims and a harness mutation can break either. Forcing cmp.py to
+# exit 0 unconditionally left the suite reporting a full pass until this line
+# existed: the only consumer of that status is a guard that reads it when
+# there are no FAIL lines, which on a green run is never.
+selfcheck() {   # selfcheck NAME MIN_FAILS CMD...
+	nm=$1; minf=$2; shift 2
+	out=$("$@" 2>/dev/null)
+	rc=$?
+	n=$(printf '%s\n' "$out" | grep -c '^FAIL')
+	if [ "$n" -lt "$minf" ]; then
+		bad "$nm: produced $n FAIL, expected at least $minf;" \
+		    "the assertion it exercises has stopped firing"
+	elif [ "$rc" -eq 0 ]; then
+		bad "$nm: printed $n FAIL and still exited 0"
+	else
+		ok "$nm ($n FAIL, exit $rc, at least $minf required)"
+	fi
+}
+selfvictim="$work/g5"
+[ -f "$selfvictim" ] || selfvictim="$work/tiny"
+
+# The floors, against a binary compiled with no debug information at all.
+# readelf exits 0 on it and prints almost nothing, so every comparison agrees
+# about an empty set: six of the eleven checks passed before the floors
+# existed. All six floors plus the three exit checks must object.
+if [ -f "$work/nodebug" ]; then
+	selfcheck harness_floors_fire 6 \
+		python3 "$work/cmp.py" "$work/nodebug" selftest-nodebug "$DD"
+else
+	bad "harness_floors_fire: no nodebug fixture to run it against"
+fi
+
+# report(), against a stand-in for dbginfo that prints nothing and exits 0.
+# readelf has plenty to say about g5, so all six comparisons must disagree.
+printf '#!/bin/sh\nexit 0\n' > "$work/mute"
+chmod +x "$work/mute"
+selfcheck harness_report_fires 6 \
+	python3 "$work/cmp.py" "$selfvictim" selftest-mute "$work/mute"
+
+# The three exit-status checks, against a stand-in that prints nothing and
+# exits 1. The mute stub above exits 0, so nothing there could see
+# abbrev_exit, info_exit or line_exit stop firing, and forcing mine_abbrev to
+# report 0 whatever dbginfo did survived the whole suite. Six comparisons
+# disagree and all three exit checks must object: nine.
+printf '#!/bin/sh\nexit 1\n' > "$work/dead"
+chmod +x "$work/dead"
+selfcheck harness_exit_checks_fire 9 \
+	python3 "$work/cmp.py" "$selfvictim" selftest-dead "$work/dead"
+
+# oracle_clean, against a readelf that answers correctly and then dies. This
+# is the one that found nothing wrong with eleven of eleven checks before the
+# status was read at all.
+real_readelf=$(command -v readelf)
+mkdir -p "$work/badoracle"
+cat > "$work/badoracle/readelf" <<SH
+#!/bin/sh
+$real_readelf "\$@"
+r=\$?
+case "\$*" in *--debug-dump=*) echo 'readelf: internal error' >&2; exit 1;; esac
+exit \$r
+SH
+chmod +x "$work/badoracle/readelf"
+selfcheck harness_oracle_fires 1 \
+	env PATH="$work/badoracle:$PATH" \
+	python3 "$work/cmp.py" "$selfvictim" selftest-oracle "$DD"
 
 # A directory and /dev/zero-ish input: no reason to crash on either.
 timeout 10 "$DD" --info "$root" >/dev/null 2>&1
