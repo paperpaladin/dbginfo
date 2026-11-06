@@ -198,14 +198,15 @@ ok   harness_report_fires (6 FAIL, exit 1, at least 6 required)
 ok   harness_exit_checks_fire (9 FAIL, exit 1, at least 9 required)
 ok   harness_oracle_fires (1 FAIL, exit 1, at least 1 required)
 ok   directory argument errors cleanly
-ok   core total (117 checks from inputs built here)
+ok   self_run_goes_red (against a mute tool: 75 passed, 66 failed, exit 1)
+ok   core total (118 checks from inputs built here)
 
 plus 68 passed from inputs this machine happens to have: d64 cpp5 c5 wild
-117 passed, 0 failed
+118 passed, 0 failed
 ```
 
-Two numbers, and which one is which matters more than either. 185 checks ran.
-117 of them come from inputs this file builds from source, and that is the
+Two numbers, and which one is which matters more than either. 186 checks ran.
+118 of them come from inputs this file builds from source, and that is the
 headline, because it is the figure a fresh clone reproduces on any machine
 with gcc. The other 68 come from four inputs that are host state: `-gdwarf64`
 needs gcc 11, `cpp5` needs g++, `c5` needs clang, and `wild` is whatever
@@ -220,8 +221,8 @@ only the wild row had a skip message. That is 38 per cent of the headline
 arriving with the host, which is what `classv` and `zstdf` were each found
 doing. `core total` gates the two counters against each other against a
 literal written beside them in `t/run.sh`: deleting the line that routes a
-host input's passes into the host counter gives `FAIL core total: counted 181,
-expected 117`.
+host input's passes into the host counter gives `FAIL core total: counted 182,
+expected 118`.
 
 The four `harness_` lines run the comparator's own assertions against inputs
 chosen to make them fail, and each requires both a minimum number of `FAIL`
@@ -239,20 +240,20 @@ noticed a comparator run that produced *nothing*, so one that quietly stopped
 emitting four of its sixteen checks moved the totals and nothing compared the
 totals to anything.
 
-The block above shows 65 of the 185 `ok` lines the suite prints, and its
-total line is five revisions out of date. The 20 missing from it first were
-the `subprogram_pcs` and `subprogram_pcs_nonempty` pairs, one of each per
+The block above shows 71 of the 186 `ok` lines the suite prints, and only its
+total line is current. The 20 missing from it first were the
+`subprogram_pcs` and `subprogram_pcs_nonempty` pairs, one of each per
 fixture; the 33 after that were the `abbrev_exit`, `abbrev` and
 `abbrev_nonempty` triple for the ten fixtures, plus the three the `abbrevsyn`
 fixture contributes on its own; the 51 after that were `oracle_clean` and the
-four floors; the last 16 are `check_count` per binary, the four `harness_`
-lines and `core total`. Said here instead of quietly regenerated, because the
-gap is the useful fact: a transcript is evidence only for as long as someone
-re-pastes it, and ten fixtures times seventeen checks, plus five for
-`abbrevsyn`, plus five robustness checks, plus four harness self-checks, plus
-one, is the arithmetic a reader should be able to do.
+four floors; the last 11 are `check_count` per binary. Said here instead of
+quietly regenerated, because the gap is the useful fact: a transcript is
+evidence only for as long as someone re-pastes it, and ten fixtures times
+seventeen checks, plus five for `abbrevsyn`, plus five robustness checks, plus
+four harness self-checks, plus the self-run against a mute tool, plus one, is
+the arithmetic a reader should be able to do.
 
-`make test-asan` reruns all 185 under `-fsanitize=address,undefined` (also
+`make test-asan` reruns all 186 under `-fsanitize=address,undefined` (also
 clean). `ASAN_OPTIONS=exitcode=42` is load-bearing there: ASan's default exit
 status on a report is 1, also our own "malformed input" status, so
 without it the harness would wave a real memory error through as a clean
@@ -272,7 +273,7 @@ the probe's own `printf` - and exit 0. With one `realloc` down to `len` after
 the read loop the same read is a `heap-buffer-overflow`, `READ of size 1`,
 `0 bytes after 16928-byte region`, exit 42.
 
-`make overread` is that probe as a gate, counted separately from the 185
+`make overread` is that probe as a gate, counted separately from the 186
 because it is a claim about the sanitizer rather than about DWARF. It is run
 by `make test`. Deleting the `realloc` turns it red and leaves the oracle
 suite reporting its full total, which is the point: nothing else in

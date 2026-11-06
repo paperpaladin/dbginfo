@@ -38,7 +38,8 @@ hpass=0
 host_now=0        # set while a host-dependent input is being checked
 # The figure a clone reproduces, written down so the two counters can be gated
 # against each other. 6 core fixtures x 17 checks, plus 5 for abbrevsyn, plus 5
-# robustness checks, plus 4 harness self-checks, plus this check itself. If a host input's passes ever leak
+# robustness checks, plus 4 harness self-checks, plus the self-run against a
+# mute tool, plus this check itself. If a host input's passes ever leak
 # into the core counter, or a check is added to a core fixture without the
 # arithmetic being redone, this goes red.
 core_expected=118
