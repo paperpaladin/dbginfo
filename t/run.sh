@@ -41,7 +41,7 @@ host_now=0        # set while a host-dependent input is being checked
 # robustness checks, plus 4 harness self-checks, plus this check itself. If a host input's passes ever leak
 # into the core counter, or a check is added to a core fixture without the
 # arithmetic being redone, this goes red.
-core_expected=117
+core_expected=118
 ok()   { if [ "$host_now" -eq 1 ]; then hpass=$((hpass+1)); else pass=$((pass+1)); fi
          printf 'ok   %s\n' "$*"; }
 bad()  { fail=$((fail+1)); printf 'FAIL %s\n' "$*"; }
@@ -903,6 +903,37 @@ timeout 10 "$DD" --info "$root" >/dev/null 2>&1
 rc=$?
 if [ "$rc" -le 1 ]; then ok "directory argument errors cleanly"
 else bad "directory argument -> exit $rc"; fi
+
+# ------------------------------------------- this file against a broken tool
+# The reporting path of this file -- counting the comparator's FAIL lines,
+# adding them to the failure counter, and the final test of that counter -- is
+# consulted only when something has already gone wrong, so no green run can
+# say anything about it. Measured: three separate mutations of it, with nbad
+# forced to 0, with the addition to fail dropped, and with the final
+# [ "$fail" -eq 0 ] replaced by true, each left the suite reporting a full
+# pass and exiting 0. The last of those three would let any red tree commit.
+#
+# So the whole file runs itself once more with a stand-in for dbginfo that
+# prints nothing and exits 0, and has to come out red. It is required to fail
+# by counting rather than by dying: a nonzero status AND a nonzero failure
+# count on its own summary line.
+if [ "${DBGINFO_INNER:-0}" != 1 ]; then
+	inner=$(DBGINFO_INNER=1 DD="$work/mute" "$0" 2>&1)
+	irc=$?
+	ilast=$(printf '%s\n' "$inner" | grep '^[0-9]* passed, [0-9]* failed$' \
+		| tail -1)
+	ifail=$(printf '%s\n' "$ilast" | sed -n 's/.* \([0-9]*\) failed$/\1/p')
+	[ -n "$ifail" ] || ifail=0
+	if [ "$irc" -eq 0 ]; then
+		bad "self_run_goes_red: this file reported '$ilast' and exited 0" \
+		    "against a tool that prints nothing"
+	elif [ "$ifail" -eq 0 ]; then
+		bad "self_run_goes_red: nonzero exit but '$ilast'; it failed by" \
+		    "dying rather than by counting"
+	else
+		ok "self_run_goes_red (against a mute tool: $ilast, exit $irc)"
+	fi
+fi
 
 # Gate the two counters against each other. The literal above is the number
 # this file expects to produce from inputs it builds itself, so a host input
