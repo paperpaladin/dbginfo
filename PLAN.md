@@ -297,9 +297,15 @@ Ranked, strongest first:
       routes host checks into it left 64 of them counted in neither column
       with the suite still green; `host total` gates it at 17 checks per
       input. 118 -> 119 core checks.
+      And 37 of the 120 core checks are readelf comparisons; the other 83
+      read one tool alone, sweep for crashes, or check this file. That is
+      sqlr's shape, where 52 of 194 "agreements with SQLite" never ran the
+      program under test, and it is now printed and gated rather than
+      assumed. Counted in report() at the call: a comparison swapped for a
+      floor of the same name keeps its ok line and its check_count, and gives
+      31 core instead of 37. 119 -> 120 core checks.
       remains: whether any comparison here holds between two near-empty
-      outputs, and what fraction of the headline never invokes dbginfo at
-      all.
+      outputs.
 
 ### Milestone 2 - constructs we currently decline
 

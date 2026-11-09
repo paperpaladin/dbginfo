@@ -36,6 +36,8 @@ pass=0
 fail=0
 hpass=0
 hfail=0
+agree=0          # core checks that compared a fact of ours against readelf's
+hagree=0         # the same, for the host inputs
 host_now=0        # set while a host-dependent input is being checked
 # The figure a clone reproduces, written down so the two counters can be gated
 # against each other. 6 core fixtures x 17 checks, plus 5 for abbrevsyn, plus 5
@@ -43,7 +45,7 @@ host_now=0        # set while a host-dependent input is being checked
 # mute tool, plus this check itself. If a host input's passes ever leak
 # into the core counter, or a check is added to a core fixture without the
 # arithmetic being redone, this goes red.
-core_expected=119
+core_expected=120
 ok()   { if [ "$host_now" -eq 1 ]; then hpass=$((hpass+1)); else pass=$((pass+1)); fi
          printf 'ok   %s\n' "$*"; }
 bad()  { fail=$((fail+1))
@@ -454,7 +456,15 @@ def mine_lines():
             stmt.append((f, l, a, s))
     return rows, stmt, rc
 
+# How many of this run's checks put a fact we printed beside the same fact
+# from readelf. Counted here, at the call, rather than inferred from the check
+# names in the shell: a comparison swapped for a floor keeps its name and its
+# ok line, so the name cannot tell them apart.
+agreements = 0
+
 def report(check, a, b, kind="set"):
+    global agreements
+    agreements += 1
     if a == b:
         print("ok   %s %s (%d %s)" % (name, check, len(a) if hasattr(a, "__len__") else 0, kind))
         return 0
@@ -513,6 +523,7 @@ else:
     print("ok   %s oracle_clean (%d readelf runs, exit 0, stderr empty)"
           % (name, oracle_runs))
 if only_abbrev:
+    print("agree %d" % agreements)
     sys.exit(1 if bad else 0)
 
 if mrc != 0:
@@ -533,6 +544,7 @@ bad += report("line_rows", rrows, mrows, "rows")
 bad += floor("line_rows_nonempty", rrows, "line-table rows")
 bad += report("line_stmt", rstmt, mstmt, "rows")
 bad += floor("line_stmt_nonempty", rstmt, "is_stmt rows")
+print("agree %d" % agreements)
 sys.exit(1 if bad else 0)
 PY
 
@@ -586,7 +598,9 @@ for b in $bins $abbrev_only $hostbins $wild; do
 	[ "$b" = "$abbrev_only" ] && mode="abbrev"
 	out=$(python3 "$work/cmp.py" "$work/$b" "$b" "$DD" $mode 2>"$work/cmp.err")
 	rc=$?
-	echo "$out"
+	ncmp=$(printf '%s\n' "$out" | sed -n 's/^agree \([0-9]*\)$/\1/p')
+	[ -n "$ncmp" ] || ncmp=0
+	printf '%s\n' "$out" | grep -v '^agree '
 	nok=$(printf '%s\n' "$out" | grep -c '^ok  ')
 	nbad=$(printf '%s\n' "$out" | grep -c '^FAIL')
 	case " $host_list " in
@@ -594,8 +608,9 @@ for b in $bins $abbrev_only $hostbins $wild; do
 	*)        host_now=0 ;;
 	esac
 	case " $host_list " in
-	*" $b "*) hpass=$((hpass + nok)); hfail=$((hfail + nbad)) ;;
-	*)        pass=$((pass + nok)) ;;
+	*" $b "*) hpass=$((hpass + nok)); hfail=$((hfail + nbad))
+	          hagree=$((hagree + ncmp)) ;;
+	*)        pass=$((pass + nok)); agree=$((agree + ncmp)) ;;
 	esac
 	fail=$((fail + nbad))
 	# A harness cannot otherwise tell a run that checked everything from a
@@ -606,7 +621,7 @@ for b in $bins $abbrev_only $hostbins $wild; do
 	want=16
 	[ -n "$mode" ] && want=4
 	if [ "$((nok + nbad))" -eq "$want" ]; then
-		ok "$b check_count ($want)"
+		ok "$b check_count ($want, $ncmp of them against readelf)"
 	else
 		bad "$b check_count: ran $((nok + nbad)) checks, expected $want"
 	fi
@@ -968,6 +983,26 @@ else
 	    "checks, expected $((nhost * 17))"
 fi
 
+# What the headline is not. sqlr found 52 of its 194 "agreements with SQLite"
+# never invoked the program under test at all: they were preconditions on the
+# oracle, counted as agreements. The answer here is worth printing rather than
+# leaving to be assumed. 37 of the core checks put a fact we printed beside the
+# same fact from readelf: six comparisons on each of the six fixtures built
+# here, plus the one abbrevsyn can make. The other 83 read readelf alone (the
+# six floors and oracle_clean), or dbginfo alone (its three exit statuses and
+# the sweeps), or neither (check_count, the two totals, and this file checking
+# itself). All of them can fail and several have; none of them is an agreement
+# with readelf.
+#
+# The host side is 6 per input rather than a literal, because all four host
+# inputs are real binaries and a clone has none of them.
+if [ "$agree" -eq 37 ] && [ "$hagree" -eq "$((nhost * 6))" ]; then
+	ok "agreement count ($agree core, $hagree host)"
+else
+	bad "agreement count: $agree core and $hagree host checks compared a" \
+	    "fact against readelf, expected 37 and $((nhost * 6))"
+fi
+
 # Gate the two counters against each other. The literal above is the number
 # this file expects to produce from inputs it builds itself, so a host input
 # counted in the wrong column, or a new check on a core fixture, moves one side
@@ -984,5 +1019,8 @@ fi
 echo
 printf 'plus %d passed from inputs this machine happens to have:%s\n' \
 	"$hpass" "$(for b in $host_list; do printf ' %s' "$b"; done)"
+printf 'of which %d and %d compare a fact against readelf; the rest read one\n' \
+	"$agree" "$hagree"
+printf 'tool alone, sweep for crashes, or check this file\n'
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]
