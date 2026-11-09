@@ -280,7 +280,26 @@ Ranked, strongest first:
       comparator run that produced nothing at all. The junk-input line now
       prints how many inputs it had, against a literal of 6, because it used
       to print the same reassuring sentence whether it ran five inputs or one.
-      117 core checks, 68 from the host, 185 run.
+      118 core checks, 68 from the host, 186 run.
+
+- [ ] Audit the harness against the four remaining defect shapes found in the
+      sibling repositories this week
+      why: one of the five was found here already (the oracle's exit status
+      going unread), which is reason to look for the other four rather than
+      reason to assume they are elsewhere. Two empty things comparing clean,
+      a counter telling two stories, a skip counted as a pass, and a
+      whitelist that forbids without ever requiring.
+      landed: the junk-input line forbade a crash without ever requiring a
+      refusal, so making the bad-magic path exit 0 after printing its message
+      left the suite at 118 passed, 0 failed; it counts exit-0 answers now
+      and the same binary gives 2 of 6. And the host counter was read by
+      nothing but the line that prints it, so deleting the increment that
+      routes host checks into it left 64 of them counted in neither column
+      with the suite still green; `host total` gates it at 17 checks per
+      input. 118 -> 119 core checks.
+      remains: whether any comparison here holds between two near-empty
+      outputs, and what fraction of the headline never invokes dbginfo at
+      all.
 
 ### Milestone 2 - constructs we currently decline
 

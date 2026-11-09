@@ -35,6 +35,7 @@ trap 'rm -rf "$work"' EXIT HUP INT TERM
 pass=0
 fail=0
 hpass=0
+hfail=0
 host_now=0        # set while a host-dependent input is being checked
 # The figure a clone reproduces, written down so the two counters can be gated
 # against each other. 6 core fixtures x 17 checks, plus 5 for abbrevsyn, plus 5
@@ -42,10 +43,12 @@ host_now=0        # set while a host-dependent input is being checked
 # mute tool, plus this check itself. If a host input's passes ever leak
 # into the core counter, or a check is added to a core fixture without the
 # arithmetic being redone, this goes red.
-core_expected=118
+core_expected=119
 ok()   { if [ "$host_now" -eq 1 ]; then hpass=$((hpass+1)); else pass=$((pass+1)); fi
          printf 'ok   %s\n' "$*"; }
-bad()  { fail=$((fail+1)); printf 'FAIL %s\n' "$*"; }
+bad()  { fail=$((fail+1))
+         if [ "$host_now" -eq 1 ]; then hfail=$((hfail+1)); fi
+         printf 'FAIL %s\n' "$*"; }
 
 [ -x "$DD" ] || { echo "no dbginfo binary at $DD (run make)"; exit 1; }
 command -v readelf >/dev/null || { echo "readelf not found; no oracle"; exit 1; }
@@ -591,7 +594,7 @@ for b in $bins $abbrev_only $hostbins $wild; do
 	*)        host_now=0 ;;
 	esac
 	case " $host_list " in
-	*" $b "*) hpass=$((hpass + nok)) ;;
+	*" $b "*) hpass=$((hpass + nok)); hfail=$((hfail + nbad)) ;;
 	*)        pass=$((pass + nok)) ;;
 	esac
 	fail=$((fail + nbad))
@@ -947,6 +950,22 @@ if [ "${DBGINFO_INNER:-0}" != 1 ]; then
 	else
 		ok "self_run_goes_red (against a mute tool: $ilast, exit $irc)"
 	fi
+fi
+
+# The host counter had nothing reading it but the line that prints it, so the
+# arithmetic on that side of the split was ungated: `core total` watches `pass`
+# and would not notice host checks being counted nowhere at all. Each input
+# accounts for 17 checks, the comparator's 16 plus the `check_count` line
+# beside them, so the gate is on checks rather than on passes and an ordinary
+# disagreement with readelf does not fail it a second time. A clone with no
+# host inputs expects 0 of them, which is the case this has to stay quiet for.
+nhost=0
+for b in $host_list; do nhost=$((nhost+1)); done
+if [ "$((hpass + hfail))" -eq "$((nhost * 17))" ]; then
+	ok "host total ($nhost host inputs, $((nhost * 17)) checks)"
+else
+	bad "host total: $nhost host inputs accounted for $((hpass + hfail))" \
+	    "checks, expected $((nhost * 17))"
 fi
 
 # Gate the two counters against each other. The literal above is the number
