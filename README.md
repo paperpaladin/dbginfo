@@ -193,10 +193,10 @@ ok   truncation sweep (804 runs over 201 prefixes, 804 rejected, 0 crashed or hu
 ok   corruption sweep (840 runs inside .debug_* sections, 196 rejected, 0 crashed or hung)
 ok   section-shrink sweep (410 runs over 5 sections, 197 rejected, 0 crashed or hung)
 ok   non-ELF and missing-debug-info inputs error cleanly (6 inputs)
-ok   harness_floors_fire (9 FAIL, exit 1, at least 6 required)
-ok   harness_report_fires (6 FAIL, exit 1, at least 6 required)
-ok   harness_exit_checks_fire (9 FAIL, exit 1, at least 9 required)
-ok   harness_oracle_fires (1 FAIL, exit 1, at least 1 required)
+ok   harness_floors_fire (9 FAIL, exit 1, at least 6, 6 named)
+ok   harness_report_fires (6 FAIL, exit 1, at least 6, 6 named)
+ok   harness_exit_checks_fire (9 FAIL, exit 1, at least 9, 9 named)
+ok   harness_oracle_fires (1 FAIL, exit 1, at least 1, 1 named)
 ok   directory argument errors cleanly
 ok   self_run_goes_red (against a mute tool: 77 passed, 66 failed, exit 1)
 ok   host total (4 host inputs, 68 checks)
@@ -258,14 +258,24 @@ gives `FAIL agreement count: 31 core and 20 host checks compared a fact
 against readelf, expected 37 and 24`.
 
 The four `harness_` lines run the comparator's own assertions against inputs
-chosen to make them fail, and each requires both a minimum number of `FAIL`
-lines and a nonzero exit status. The floors go against a binary compiled
+chosen to make them fail, and each requires a minimum number of `FAIL` lines,
+a nonzero exit status, and a `FAIL` from every assertion it names. The floors go against a binary compiled
 without `-g`; `report` goes against a stand-in for dbginfo that prints nothing
 and exits 0; the three exit-status checks go against one that prints nothing
 and exits 1; `oracle_clean` goes against a readelf that answers correctly and
 then dies. They are there because a green line is a claim that an assertion
 ran and agreed, and nothing else in the file can tell that from an assertion
 that no longer fires.
+
+The names are required because the minimum count was not enough by itself.
+Neutering three of the six floors, so that each prints its `ok` line and
+checks nothing, leaves exactly 6 `FAIL` against a minimum of 6: the suite
+reported `120 passed, 0 failed` with half the floors gone, and `check_count`
+could not see it either, because the lines were still being printed. That is
+the arithmetic `vtparse` was found doing, where 15 absent assertions made its
+total fall by 14. With the six named, the same mutation gives `FAIL
+harness_floors_fire: no FAIL from die_names_nonempty line_rows_nonempty
+line_stmt_nonempty`.
 
 Each per-binary block is also counted against a literal, 16 checks for a real
 binary and 4 for the abbrev-only fixture, with the number of those that are

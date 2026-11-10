@@ -868,20 +868,41 @@ fi
 # exit 0 unconditionally left the suite reporting a full pass until this line
 # existed: the only consumer of that status is a guard that reads it when
 # there are no FAIL lines, which on a green run is never.
-selfcheck() {   # selfcheck NAME MIN_FAILS CMD...
-	nm=$1; minf=$2; shift 2
+# A minimum count is not enough on its own, which is the arithmetic behind a
+# drifting total: vtparse had 15 absent assertions make its count fall by 14.
+# Measured here too. Neutering three of the six floors, so that they print
+# their ok line and check nothing, leaves exactly 6 FAIL against a minimum of
+# 6, and the suite reports 120 passed, 0 failed with half the floors gone.
+# check_count cannot see it either, since the lines are still printed. So each
+# assertion this exercises is named, and its absence is the failure.
+selfcheck() {   # selfcheck NAME MIN_FAILS REQUIRED_NAMES CMD...
+	nm=$1; minf=$2; need=$3; shift 3
 	out=$("$@" 2>/dev/null)
 	rc=$?
 	n=$(printf '%s\n' "$out" | grep -c '^FAIL')
-	if [ "$n" -lt "$minf" ]; then
+	missing=""
+	for w in $need; do
+		printf '%s\n' "$out" | grep -Eq "^FAIL [^ ]+ $w( |\$)" \
+			|| missing="$missing $w"
+	done
+	if [ -n "$missing" ]; then
+		bad "$nm: no FAIL from$missing;" \
+		    "$(echo $missing | wc -w) of the assertions it exercises" \
+		    "have stopped firing"
+	elif [ "$n" -lt "$minf" ]; then
 		bad "$nm: produced $n FAIL, expected at least $minf;" \
 		    "the assertion it exercises has stopped firing"
 	elif [ "$rc" -eq 0 ]; then
 		bad "$nm: printed $n FAIL and still exited 0"
 	else
-		ok "$nm ($n FAIL, exit $rc, at least $minf required)"
+		ok "$nm ($n FAIL, exit $rc, at least $minf," \
+		   "$(echo $need | wc -w) named)"
 	fi
 }
+# The six floors and the six comparisons they sit beside, by name.
+FLOORS="abbrev_nonempty cu_names_nonempty die_names_nonempty \
+subprogram_pcs_nonempty line_rows_nonempty line_stmt_nonempty"
+CMPS="abbrev cu_names die_names subprogram_pcs line_rows line_stmt"
 selfvictim="$work/g5"
 [ -f "$selfvictim" ] || selfvictim="$work/tiny"
 
@@ -890,7 +911,7 @@ selfvictim="$work/g5"
 # about an empty set: six of the eleven checks passed before the floors
 # existed. All six floors plus the three exit checks must object.
 if [ -f "$work/nodebug" ]; then
-	selfcheck harness_floors_fire 6 \
+	selfcheck harness_floors_fire 6 "$FLOORS" \
 		python3 "$work/cmp.py" "$work/nodebug" selftest-nodebug "$DD"
 else
 	bad "harness_floors_fire: no nodebug fixture to run it against"
@@ -900,7 +921,7 @@ fi
 # readelf has plenty to say about g5, so all six comparisons must disagree.
 printf '#!/bin/sh\nexit 0\n' > "$work/mute"
 chmod +x "$work/mute"
-selfcheck harness_report_fires 6 \
+selfcheck harness_report_fires 6 "$CMPS" \
 	python3 "$work/cmp.py" "$selfvictim" selftest-mute "$work/mute"
 
 # The three exit-status checks, against a stand-in that prints nothing and
@@ -910,7 +931,7 @@ selfcheck harness_report_fires 6 \
 # disagree and all three exit checks must object: nine.
 printf '#!/bin/sh\nexit 1\n' > "$work/dead"
 chmod +x "$work/dead"
-selfcheck harness_exit_checks_fire 9 \
+selfcheck harness_exit_checks_fire 9 "abbrev_exit info_exit line_exit $CMPS" \
 	python3 "$work/cmp.py" "$selfvictim" selftest-dead "$work/dead"
 
 # oracle_clean, against a readelf that answers correctly and then dies. This
@@ -926,7 +947,7 @@ case "\$*" in *--debug-dump=*) echo 'readelf: internal error' >&2; exit 1;; esac
 exit \$r
 SH
 chmod +x "$work/badoracle/readelf"
-selfcheck harness_oracle_fires 1 \
+selfcheck harness_oracle_fires 1 oracle_clean \
 	env PATH="$work/badoracle:$PATH" \
 	python3 "$work/cmp.py" "$selfvictim" selftest-oracle "$DD"
 

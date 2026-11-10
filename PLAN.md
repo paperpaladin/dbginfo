@@ -304,8 +304,15 @@ Ranked, strongest first:
       assumed. Counted in report() at the call: a comparison swapped for a
       floor of the same name keeps its ok line and its check_count, and gives
       31 core instead of 37. 119 -> 120 core checks.
-      remains: whether any comparison here holds between two near-empty
-      outputs.
+      Six comparisons here DO hold between two near-empty outputs: on a
+      binary compiled without -g, readelf exits 0 and prints almost nothing
+      and all six agree about nothing, so the floors beside them are the only
+      objection. That was already known and is why the floors exist; what was
+      not known is that the self-check watching the floors took a minimum
+      count. Neutering three of the six left exactly 6 FAIL against a minimum
+      of 6 and the suite green on 120. Each harness_ self-check now names the
+      assertions it requires a FAIL from.
+      remains: oracle_clean passes on a count of zero readelf runs.
 
 ### Milestone 2 - constructs we currently decline
 
