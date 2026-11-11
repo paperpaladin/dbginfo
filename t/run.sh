@@ -516,8 +516,21 @@ else:
     print("ok   %s abbrev_exit" % name)
 bad += report("abbrev", rabbrev, mabbrev, "declaration lines")
 bad += floor("abbrev_nonempty", rabbrev, "abbrev declarations")
+# The run count is checked against a literal, not just the faults, because
+# "no fault" and "no oracle" were the same result here: an oracle() that
+# returned an empty answer without invoking readelf printed
+# "ok g5 oracle_clean (0 readelf runs, exit 0, stderr empty)" on all eleven
+# inputs. The floors turned that run red, but this line is the one making the
+# claim about the authority and it was agreeing with nothing. 4 runs for a
+# full comparison -- abbrev, info twice, decodedline -- and 1 for the
+# abbrev-only fixture.
+want_runs = 1 if only_abbrev else 4
 if oracle_faults:
     print("FAIL %s oracle_clean (%s)" % (name, "; ".join(oracle_faults[:3])))
+    bad += 1
+elif oracle_runs != want_runs:
+    print("FAIL %s oracle_clean (readelf ran %d times, expected %d)"
+          % (name, oracle_runs, want_runs))
     bad += 1
 else:
     print("ok   %s oracle_clean (%d readelf runs, exit 0, stderr empty)"

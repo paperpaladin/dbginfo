@@ -282,14 +282,14 @@ Ranked, strongest first:
       to print the same reassuring sentence whether it ran five inputs or one.
       118 core checks, 68 from the host, 186 run.
 
-- [ ] Audit the harness against the four remaining defect shapes found in the
+- [x] Audit the harness against the four remaining defect shapes found in the
       sibling repositories this week
       why: one of the five was found here already (the oracle's exit status
       going unread), which is reason to look for the other four rather than
       reason to assume they are elsewhere. Two empty things comparing clean,
       a counter telling two stories, a skip counted as a pass, and a
       whitelist that forbids without ever requiring.
-      landed: the junk-input line forbade a crash without ever requiring a
+      done: the junk-input line forbade a crash without ever requiring a
       refusal, so making the bad-magic path exit 0 after printing its message
       left the suite at 118 passed, 0 failed; it counts exit-0 answers now
       and the same binary gives 2 of 6. And the host counter was read by
@@ -312,7 +312,13 @@ Ranked, strongest first:
       count. Neutering three of the six left exactly 6 FAIL against a minimum
       of 6 and the suite green on 120. Each harness_ self-check now names the
       assertions it requires a FAIL from.
-      remains: oracle_clean passes on a count of zero readelf runs.
+      And oracle_clean forbade a fault without ever requiring a run, so an
+      oracle() that answered nothing without invoking readelf printed "ok g5
+      oracle_clean (0 readelf runs, exit 0, stderr empty)" on all eleven
+      inputs. It counts the invocations against a literal now, 4 for a full
+      comparison and 1 for the abbrev-only fixture.
+      All four shapes are answered. No new checks for the last two, so the
+      totals stay at 120 core and 68 host.
 
 ### Milestone 2 - constructs we currently decline
 

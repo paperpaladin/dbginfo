@@ -99,6 +99,15 @@ now gives `158 passed, 11 failed`. "The oracle disagreed", "the oracle had
 nothing to say" and "the oracle died" are three different results and each
 has its own line.
 
+`oracle_clean` also counts readelf's invocations against a literal, 4 for a
+full comparison and 1 for the abbrev-only fixture, because "no fault" and "no
+oracle" were otherwise the same result. An `oracle()` returning an empty
+answer without running readelf at all printed `ok g5 oracle_clean (0 readelf
+runs, exit 0, stderr empty)` on all eleven inputs. The floors turned that run
+red, but the line making the claim about the authority was agreeing with
+nothing; it now reads `FAIL g5 oracle_clean (readelf ran 0 times, expected
+4)`.
+
 The comparison is on extracted facts as multisets, never on raw text. Those
 two formats share nothing, and diffing them would measure formatting. The
 abbreviation comparison is the one ordered list rather than a multiset,
