@@ -40,12 +40,12 @@ agree=0          # core checks that compared a fact of ours against readelf's
 hagree=0         # the same, for the host inputs
 host_now=0        # set while a host-dependent input is being checked
 # The figure a clone reproduces, written down so the two counters can be gated
-# against each other. 6 core fixtures x 17 checks, plus 5 for abbrevsyn, plus 5
+# against each other. 6 core fixtures x 20 checks, plus 5 for abbrevsyn, plus 5
 # robustness checks, plus 4 harness self-checks, plus the self-run against a
-# mute tool, plus this check itself. If a host input's passes ever leak
+# mute tool, plus the host and agreement totals, plus this check itself. If a host input's passes ever leak
 # into the core counter, or a check is added to a core fixture without the
 # arithmetic being redone, this goes red.
-core_expected=120
+core_expected=138
 ok()   { if [ "$host_now" -eq 1 ]; then hpass=$((hpass+1)); else pass=$((pass+1)); fi
          printf 'ok   %s\n' "$*"; }
 bad()  { fail=$((fail+1))
@@ -462,6 +462,88 @@ def mine_lines():
 # ok line, so the name cannot tell them apart.
 agreements = 0
 
+# ---- the line-table directory and file tables, from both tools
+#
+# readelf prints basenames in decodedline, so until now nothing here had read
+# a directory index at all. The oracle is --debug-dump=rawline, which prints
+# both tables of every line unit with their entry numbers and each file's
+# directory index.
+#
+# The entry numbers are compared and not just the names, because DWARF 5
+# renumbered both tables and the base is the thing most likely to be wrong.
+# It was: for DWARF 2-4 we labelled the first directory [0] where its index is
+# 1, so a file row saying dir=1 pointed at an entry the printed table did not
+# have.
+#
+# One rendering is folded, the DWARF 2-4 file entry 0, which is the CU's own
+# name rather than a row of the table. readelf does not print it; we print it
+# as a placeholder so that the numbering a reader sees is the numbering the
+# rows use.
+def readelf_linehdr():
+    out = oracle(["--debug-dump=rawline"])
+    recs, unit, mode = [], -1, None
+    for ln in out.splitlines():
+        if re.match(r"\s+Offset:\s+\S+\s*$", ln):
+            unit += 1
+            mode = None
+            continue
+        if "The Directory Table" in ln:
+            mode = "dir"
+            continue
+        if "The File Name Table" in ln:
+            mode = "file"
+            continue
+        if "Line Number Statements" in ln:
+            mode = None
+            continue
+        if not mode:
+            continue
+        p = ln.strip().split("\t")
+        if len(p) < 2 or not p[0].isdigit():
+            continue
+        nm = strip_readelf(p[-1])
+        if mode == "dir":
+            recs.append("u%d dir [%s] %s" % (unit, p[0], nm))
+        else:
+            # clang emits DW_LNCT_MD5, and readelf puts the checksum in the
+            # same tab-separated field as the directory index, space
+            # separated. The MD5 itself is dropped: we do not print it, which
+            # is a fact readelf has and we do not, recorded in the README.
+            recs.append("u%d file [%s] dir=%s %s"
+                        % (unit, p[0], p[1].split()[0], nm))
+    return recs
+
+def mine_linehdr():
+    out, rc = run([dd, "--line-headers", elf])
+    recs, unit, mode, ver = [], -1, None, 0
+    for ln in out.splitlines():
+        m = re.match(r"line unit @\S+ .* version=(\d+) ", ln)
+        if m:
+            unit += 1
+            mode = None
+            ver = int(m.group(1))
+            continue
+        if ln.strip() == "directories:":
+            mode = "dir"
+            continue
+        if ln.strip() == "files:":
+            mode = "file"
+            continue
+        if mode == "dir":
+            m = re.match(r"\s+\[(\d+)\] (.*)$", ln)
+            if m:
+                recs.append("u%d dir [%s] %s" % (unit, m.group(1), m.group(2)))
+            else:
+                mode = None
+        elif mode == "file":
+            m = re.match(r"\s+\[(\d+)\] dir=(\d+) (.*)$", ln)
+            if not m:
+                mode = None
+            elif ver >= 5 or m.group(1) != "0":
+                recs.append("u%d file [%s] dir=%s %s"
+                            % (unit, m.group(1), m.group(2), m.group(3)))
+    return recs, rc
+
 def report(check, a, b, kind="set"):
     global agreements
     agreements += 1
@@ -490,6 +572,8 @@ if not only_abbrev:
     mcus, mdies, mrc = mine_info()
     rrows, rstmt = readelf_lines()
     mrows, mstmt, mlrc = mine_lines()
+    rhdr = readelf_linehdr()
+    mhdr, mhrc = mine_linehdr()
     rsubs, msubs = readelf_subs(), mine_subs()
 
 # Two empty lists are equal, so every comparison in this file needs a floor
@@ -524,7 +608,7 @@ bad += floor("abbrev_nonempty", rabbrev, "abbrev declarations")
 # claim about the authority and it was agreeing with nothing. 4 runs for a
 # full comparison -- abbrev, info twice, decodedline -- and 1 for the
 # abbrev-only fixture.
-want_runs = 1 if only_abbrev else 4
+want_runs = 1 if only_abbrev else 5
 if oracle_faults:
     print("FAIL %s oracle_clean (%s)" % (name, "; ".join(oracle_faults[:3])))
     bad += 1
@@ -547,6 +631,11 @@ if mlrc != 0:
     print("FAIL %s line_exit (dbginfo --line exited %d)" % (name, mlrc)); bad += 1
 else:
     print("ok   %s line_exit" % name)
+if mhrc != 0:
+    print("FAIL %s line_headers_exit (dbginfo --line-headers exited %d)"
+          % (name, mhrc)); bad += 1
+else:
+    print("ok   %s line_headers_exit" % name)
 bad += report("cu_names", rcus, mcus, "CUs")
 bad += floor("cu_names_nonempty", rcus, "compilation units")
 bad += report("die_names", sorted(rdies), sorted(mdies), "named DIEs")
@@ -557,6 +646,8 @@ bad += report("line_rows", rrows, mrows, "rows")
 bad += floor("line_rows_nonempty", rrows, "line-table rows")
 bad += report("line_stmt", rstmt, mstmt, "rows")
 bad += floor("line_stmt_nonempty", rstmt, "is_stmt rows")
+bad += report("line_headers", rhdr, mhdr, "table entries")
+bad += floor("line_headers_nonempty", rhdr, "directory or file entries")
 print("agree %d" % agreements)
 sys.exit(1 if bad else 0)
 PY
@@ -631,7 +722,7 @@ for b in $bins $abbrev_only $hostbins $wild; do
 	# that produced NOTHING, so a cmp.py that stopped emitting four of its
 	# checks for one binary was invisible: the totals moved and nothing
 	# compared them to anything. The expected count is a literal here.
-	want=16
+	want=19
 	[ -n "$mode" ] && want=4
 	if [ "$((nok + nbad))" -eq "$want" ]; then
 		ok "$b check_count ($want, $ncmp of them against readelf)"
@@ -912,10 +1003,11 @@ selfcheck() {   # selfcheck NAME MIN_FAILS REQUIRED_NAMES CMD...
 		   "$(echo $need | wc -w) named)"
 	fi
 }
-# The six floors and the six comparisons they sit beside, by name.
+# The seven floors and the seven comparisons they sit beside, by name.
 FLOORS="abbrev_nonempty cu_names_nonempty die_names_nonempty \
-subprogram_pcs_nonempty line_rows_nonempty line_stmt_nonempty"
-CMPS="abbrev cu_names die_names subprogram_pcs line_rows line_stmt"
+subprogram_pcs_nonempty line_rows_nonempty line_stmt_nonempty \
+line_headers_nonempty"
+CMPS="abbrev cu_names die_names subprogram_pcs line_rows line_stmt line_headers"
 selfvictim="$work/g5"
 [ -f "$selfvictim" ] || selfvictim="$work/tiny"
 
@@ -924,7 +1016,7 @@ selfvictim="$work/g5"
 # about an empty set: six of the eleven checks passed before the floors
 # existed. All six floors plus the three exit checks must object.
 if [ -f "$work/nodebug" ]; then
-	selfcheck harness_floors_fire 6 "$FLOORS" \
+	selfcheck harness_floors_fire 7 "$FLOORS" \
 		python3 "$work/cmp.py" "$work/nodebug" selftest-nodebug "$DD"
 else
 	bad "harness_floors_fire: no nodebug fixture to run it against"
@@ -934,7 +1026,7 @@ fi
 # readelf has plenty to say about g5, so all six comparisons must disagree.
 printf '#!/bin/sh\nexit 0\n' > "$work/mute"
 chmod +x "$work/mute"
-selfcheck harness_report_fires 6 "$CMPS" \
+selfcheck harness_report_fires 7 "$CMPS" \
 	python3 "$work/cmp.py" "$selfvictim" selftest-mute "$work/mute"
 
 # The three exit-status checks, against a stand-in that prints nothing and
@@ -944,7 +1036,8 @@ selfcheck harness_report_fires 6 "$CMPS" \
 # disagree and all three exit checks must object: nine.
 printf '#!/bin/sh\nexit 1\n' > "$work/dead"
 chmod +x "$work/dead"
-selfcheck harness_exit_checks_fire 9 "abbrev_exit info_exit line_exit $CMPS" \
+selfcheck harness_exit_checks_fire 11 \
+	"abbrev_exit info_exit line_exit line_headers_exit $CMPS" \
 	python3 "$work/cmp.py" "$selfvictim" selftest-dead "$work/dead"
 
 # oracle_clean, against a readelf that answers correctly and then dies. This
@@ -1004,37 +1097,37 @@ fi
 # The host counter had nothing reading it but the line that prints it, so the
 # arithmetic on that side of the split was ungated: `core total` watches `pass`
 # and would not notice host checks being counted nowhere at all. Each input
-# accounts for 17 checks, the comparator's 16 plus the `check_count` line
+# accounts for 20 checks, the comparator's 19 plus the `check_count` line
 # beside them, so the gate is on checks rather than on passes and an ordinary
 # disagreement with readelf does not fail it a second time. A clone with no
 # host inputs expects 0 of them, which is the case this has to stay quiet for.
 nhost=0
 for b in $host_list; do nhost=$((nhost+1)); done
-if [ "$((hpass + hfail))" -eq "$((nhost * 17))" ]; then
-	ok "host total ($nhost host inputs, $((nhost * 17)) checks)"
+if [ "$((hpass + hfail))" -eq "$((nhost * 20))" ]; then
+	ok "host total ($nhost host inputs, $((nhost * 20)) checks)"
 else
 	bad "host total: $nhost host inputs accounted for $((hpass + hfail))" \
-	    "checks, expected $((nhost * 17))"
+	    "checks, expected $((nhost * 20))"
 fi
 
 # What the headline is not. sqlr found 52 of its 194 "agreements with SQLite"
 # never invoked the program under test at all: they were preconditions on the
 # oracle, counted as agreements. The answer here is worth printing rather than
-# leaving to be assumed. 37 of the core checks put a fact we printed beside the
-# same fact from readelf: six comparisons on each of the six fixtures built
-# here, plus the one abbrevsyn can make. The other 83 read readelf alone (the
-# six floors and oracle_clean), or dbginfo alone (its three exit statuses and
+# leaving to be assumed. 43 of the core checks put a fact we printed beside the
+# same fact from readelf: seven comparisons on each of the six fixtures built
+# here, plus the one abbrevsyn can make. The other 95 read readelf alone (the
+# seven floors and oracle_clean), or dbginfo alone (its four exit statuses and
 # the sweeps), or neither (check_count, the two totals, and this file checking
 # itself). All of them can fail and several have; none of them is an agreement
 # with readelf.
 #
-# The host side is 6 per input rather than a literal, because all four host
+# The host side is 7 per input rather than a literal, because all four host
 # inputs are real binaries and a clone has none of them.
-if [ "$agree" -eq 37 ] && [ "$hagree" -eq "$((nhost * 6))" ]; then
+if [ "$agree" -eq 43 ] && [ "$hagree" -eq "$((nhost * 7))" ]; then
 	ok "agreement count ($agree core, $hagree host)"
 else
 	bad "agreement count: $agree core and $hagree host checks compared a" \
-	    "fact against readelf, expected 37 and $((nhost * 6))"
+	    "fact against readelf, expected 43 and $((nhost * 7))"
 fi
 
 # Gate the two counters against each other. The literal above is the number

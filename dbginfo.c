@@ -1599,9 +1599,18 @@ static int dump_line_prog(Elf *e, Rd *r, uint64_t unit_off, int verbose)
 	}
 
 	if (verbose) {
+		/* DWARF2-4 number the directory table from 1, so the first entry
+		 * read is directory 1 and index 0 means the CU's compilation
+		 * directory, which is not in this table at all. We stored the
+		 * entries from 0 and printed the storage index, so a file row
+		 * saying dir=1 pointed at a line labelled [0]. readelf prints
+		 * the DWARF index; print that. (The file table has the opposite
+		 * convention and already pads index 0.) */
+		size_t dbase = ver >= 5 ? 0 : 1;
 		printf("  directories:\n");
 		for (size_t i = 0; i < ndirs; i++)
-			printf("    [%zu] %s\n", i, dirs[i] ? dirs[i] : "(none)");
+			printf("    [%zu] %s\n", i + dbase,
+			       dirs[i] ? dirs[i] : "(none)");
 		printf("  files:\n");
 		for (size_t i = 0; i < nfiles; i++)
 			printf("    [%zu] dir=%" PRIu64 " %s\n", i, files[i].dir,

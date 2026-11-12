@@ -213,6 +213,28 @@ Ranked, strongest first:
 - [ ] Compare file *paths* (directory joined to file name), not just basenames
       why: readelf prints basenames in `decodedline`, so our directory-index
       handling is currently unverified, and DWARF 5 changed the indexing base.
+      landed: the two tables themselves, against
+      `readelf --debug-dump=rawline`, which prints the directory table and
+      the file table of every line unit with entry numbers and each file's
+      directory index. Compared as an ordered list per unit, entry numbers
+      included, because the base is the thing most likely to be wrong. It
+      was: DWARF 2-4 number the directory table from 1, with index 0 meaning
+      the compilation directory and absent from the table, and we stored the
+      entries from 0 and printed the storage index. So under -gdwarf-4 and
+      -gdwarf-3 a file row saying dir=1 pointed at a line labelled [0], and
+      the wild Go binary had it across 2264 entries. One line in dbginfo.c;
+      reverting it gives FAIL g4 line_headers, g4opt, g3 and wild. The file
+      table was already right because it pads index 0.
+      Three checks per binary (line_headers, its floor, and the exit status
+      of --line-headers, which was the fourth flag whose status nothing
+      read). 120 -> 138 core checks, 68 -> 80 from the host, 43 of 138 are
+      now readelf comparisons.
+      remains: the join itself, directory text prepended to the file name per
+      row, which readelf renders as a `CU:` header in decodedline rather than
+      per row. And clang's DW_LNCT_MD5, which readelf prints in the file
+      table and we do not read at all: the column is dropped before
+      comparing, and it is the only fact in these two tables that readelf has
+      and we have not.
 
 ### Milestone 1a - the harness, audited against four defects found elsewhere
 
