@@ -251,7 +251,15 @@ It used to be one number. On a machine with only gcc, the same suite printed
 four conditions false; 48 of the 64 missing checks went without a word, since
 only the wild row had a skip message. That is 38 per cent of the headline
 arriving with the host, which is what `classv` and `zstdf` were each found
-doing. `core total` gates the two counters against each other against a
+doing.
+
+Re-measured on a fresh clone with the four conditions forced false, after the
+figures moved: `138 passed, 0 failed`, the same headline as here, with
+`host total (0 host inputs, 0 checks)`, a `plus` line reading 0, and four
+`SKIP` lines naming 64-bit DWARF, templates and `DW_AT_specification`,
+`DW_FORM_strx`/`addrx` with the `str_offsets_base` prescan, and the
+third-party producer. A clone with all four present prints the 138 and 80 in
+the transcript above. `core total` gates the two counters against each other against a
 literal written beside them in `t/run.sh`: deleting the line that routes a
 host input's passes into the host counter gives `FAIL core total: counted 212,
 expected 138`.
