@@ -1318,6 +1318,17 @@ static int dump_info(Elf *e)
 			return 0;
 		}
 	}
+	/* The loop condition leaves up to 3 bytes unexamined, and a tail too
+	 * short to hold a unit header is a unit we could not read rather than
+	 * nothing. readelf exits 1 on it; we exited 0 having printed no word
+	 * about it, which is the one thing the invariant forbids. The same
+	 * condition is in dump_line and had the same hole. */
+	if (r.pos < e->info->size) {
+		fprintf(stderr, "dbginfo: .debug_info: %zu trailing byte(s) after "
+		        "the last unit, too few for a unit header\n",
+		        e->info->size - r.pos);
+		return 0;
+	}
 	return !bad;
 }
 
@@ -1789,6 +1800,12 @@ static int dump_line(Elf *e, int verbose)
 			        " made no progress\n", off);
 			return 0;
 		}
+	}
+	if (r.pos < e->line->size) {
+		fprintf(stderr, "dbginfo: .debug_line: %zu trailing byte(s) after "
+		        "the last unit, too few for a unit header\n",
+		        e->line->size - r.pos);
+		return 0;
 	}
 	return 1;
 }
