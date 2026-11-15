@@ -342,6 +342,30 @@ Ranked, strongest first:
       All four shapes are answered. No new checks for the last two, so the
       totals stay at 120 core and 68 host.
 
+- [x] Classify the sweeps' accepted mutants by the oracle's diagnosis instead
+      of counting them under a bound
+      why: each sweep asserted that nothing crashed and that at least one
+      mutant was rejected. Everything else was an accept and went unexamined,
+      213 of the section-shrink sweep's 410 runs. That is the slack classv's
+      fuzz sweep had, where a real verifier defect arrived as one more false
+      accept and the allowance absorbed it.
+      done: every accept now asks readelf about the same mutant, and where
+      readelf objects, our output has to name something it could not decode.
+      The benign family is a shrunk .debug_str, where each unreadable string
+      prints as "<unresolved DW_FORM_strp 0x50: bad .debug_str offset>". The
+      defect was .debug_line shrunk to 116 bytes, leaving the second line unit
+      3 bytes short of a header: readelf exits 1 and we printed the first unit
+      and exited 0 with no word about the second. The loop condition is
+      r.pos + 4 <= size, so a tail shorter than a unit header was never looked
+      at, and dump_info had the same condition over .debug_info.
+      The check was vacuous when first written and that is the part worth
+      keeping: the 41 even shrink fractions never leave a tail of one to three
+      bytes, so reverting the fix left it green on 139. The sizes now include
+      the end of every complete unit plus one, two and three bytes, taken out
+      of the section, and the same revert gives "FAIL shrink accepts: 9 of the
+      225 accepted mutants dropped something readelf objects to, with nothing
+      in our output naming it". 138 -> 139 core checks.
+
 ### Milestone 2 - constructs we currently decline
 
 - [ ] Disassemble DWARF expressions in `DW_AT_location` / `DW_AT_frame_base`

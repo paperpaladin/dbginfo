@@ -40,12 +40,12 @@ agree=0          # core checks that compared a fact of ours against readelf's
 hagree=0         # the same, for the host inputs
 host_now=0        # set while a host-dependent input is being checked
 # The figure a clone reproduces, written down so the two counters can be gated
-# against each other. 6 core fixtures x 20 checks, plus 5 for abbrevsyn, plus 5
+# against each other. 6 core fixtures x 20 checks, plus 5 for abbrevsyn, plus 6
 # robustness checks, plus 4 harness self-checks, plus the self-run against a
 # mute tool, plus the host and agreement totals, plus this check itself. If a host input's passes ever leak
 # into the core counter, or a check is added to a core fixture without the
 # arithmetic being redone, this goes red.
-core_expected=138
+core_expected=139
 ok()   { if [ "$host_now" -eq 1 ]; then hpass=$((hpass+1)); else pass=$((pass+1)); fi
          printf 'ok   %s\n' "$*"; }
 bad()  { fail=$((fail+1))
@@ -854,9 +854,11 @@ import struct, sys
 # shell does not have to parse readelf -S (whose field layout shifts with the
 # section index width, and whose hex sizes mawk cannot convert).
 path, want = sys.argv[1], sys.argv[2]
-report = sys.argv[3] == "size"
-newsize = 0 if report else int(sys.argv[3])
-out = None if report else sys.argv[4]
+mode = sys.argv[3]
+report = mode == "size"
+tails = mode == "tails"
+newsize = 0 if report or tails else int(mode)
+out = None if report or tails else sys.argv[4]
 d = bytearray(open(path, "rb").read())
 shoff, = struct.unpack_from("<Q", d, 0x28)
 shentsize, shnum, shstrndx = struct.unpack_from("<HHH", d, 0x3a)
@@ -869,36 +871,109 @@ for i in range(shnum):
     if d[stroff + nameoff:end].decode() == want:
         if report:
             print(size)
+        elif tails:
+            # The end of every complete unit in the section. A section ending
+            # one to three bytes after one of these holds a unit header too
+            # short to read, and the 41 even steps above land there about
+            # never: on this corpus not once, so the defect the sweep's
+            # accepts were hiding was unreachable from the sweep.
+            p, res = 0, []
+            while p + 4 <= size:
+                ul = struct.unpack_from("<I", d, off + p)[0]
+                hdr = 4
+                if ul == 0xffffffff:
+                    if p + 12 > size:
+                        break
+                    ul = struct.unpack_from("<Q", d, off + p + 4)[0]
+                    hdr = 12
+                if ul == 0 or ul >= size:
+                    break
+                p += hdr + ul
+                if 0 < p < size - 3:
+                    res += [p + 1, p + 2, p + 3]
+            print(" ".join(str(x) for x in res))
         else:
             struct.pack_into("<Q", d, shoff + i * shentsize + 0x20, newsize)  # sh_size
             open(out, "wb").write(d)
         sys.exit(0)
 sys.exit(2)   # section absent: caller skips
 PY
+# An accepted mutant is a claim that there was nothing to object to, and this
+# sweep had no way to check that claim: 213 of its 410 runs exited 0 and were
+# counted only as "did not crash". A bound with that much room under it is
+# where a defect sits, which is what classv found when a real verifier bug
+# arrived as one more false accept inside its allowance. So every accept is
+# classified by the oracle's own diagnosis instead: readelf is asked about the
+# same mutant, and where readelf objects, our own output has to name something
+# it could not decode. A shrunk .debug_str does name it, once per string
+# ("<unresolved DW_FORM_strp 0x50: bad .debug_str offset>"), and that family is
+# the artefact of a deliberate choice. A line unit left 3 bytes short of a
+# header did not, and that is the defect this found.
+classify_accept() {   # SECTION FLAG NEWSIZE
+	dumps='--debug-dump=info'
+	[ "$2" = "--all" ] && \
+	  dumps='--debug-dump=info --debug-dump=rawline --debug-dump=abbrev'
+	objected=0
+	reason=
+	for d in $dumps; do
+		if ! readelf "$d" "$work/shrunk.bin" >/dev/null 2>"$work/re.err" \
+		   || [ -s "$work/re.err" ]; then
+			objected=1
+			reason=$(head -1 "$work/re.err")
+			break
+		fi
+	done
+	[ "$objected" -eq 1 ] || return 0
+	sobj=$((sobj+1))
+	grep -q -e unresolved -e skipped -e 'cannot decode' -e '^dbginfo:' \
+		"$work/shrunk.out" && return 0
+	ssilent=$((ssilent+1))
+	[ "$ssilent" -le 5 ] && printf '       %s shrunk to %s %s: exit 0 and nothing named; readelf says %s\n' \
+		"$1" "$3" "$2" "$reason"
+	return 0
+}
 secs=0
 serr=0
 scrash=0
 stried=0
+sacc=0
+sobj=0
+ssilent=0
 for sec in .debug_info .debug_abbrev .debug_line .debug_str .debug_line_str; do
 	orig=$(python3 "$work/shrink.py" "$victim" "$sec" size) || continue
 	[ -n "$orig" ] && [ "$orig" -gt 0 ] || continue
 	secs=$((secs+1))
+	sizes=""
 	k=0
 	while [ "$k" -le 40 ]; do
-		ns=$(( orig * k / 40 ))
+		sizes="$sizes $(( orig * k / 40 ))"
+		k=$((k+1))
+	done
+	# Plus the sizes that leave a tail of one to three bytes after a
+	# complete unit, read out of the section itself. Those are the mutants
+	# the even steps cannot produce, and the only ones that reach the
+	# "unit header too short to read" path at all.
+	case "$sec" in
+	.debug_info|.debug_line)
+		sizes="$sizes $(python3 "$work/shrink.py" "$victim" "$sec" tails)" ;;
+	esac
+	for ns in $sizes; do
 		python3 "$work/shrink.py" "$victim" "$sec" "$ns" "$work/shrunk.bin" || break
 		for flag in --info --all; do
 			stried=$((stried+1))
-			timeout 10 "$DD" $flag "$work/shrunk.bin" >/dev/null 2>&1
+			timeout 10 "$DD" $flag "$work/shrunk.bin" \
+				>"$work/shrunk.out" 2>&1
 			rc=$?
 			[ "$rc" -eq 1 ] && serr=$((serr+1))
 			if [ "$rc" -gt 1 ]; then
 				scrash=$((scrash+1))
 				[ "$scrash" -le 5 ] && \
 				  echo "       $sec shrunk to $ns $flag -> exit $rc"
+			elif [ "$rc" -eq 0 ]; then
+				sacc=$((sacc+1))
+				classify_accept "$sec" "$flag" "$ns"
 			fi
 		done
-		k=$((k+1))
 	done
 done
 if [ "$stried" -eq 0 ]; then
@@ -910,6 +985,16 @@ elif [ "$serr" -eq 0 ]; then
 else
 	ok "section-shrink sweep ($stried runs over $secs sections, \
 $serr rejected, 0 crashed or hung)"
+fi
+if [ "$ssilent" -ne 0 ]; then
+	bad "shrink accepts: $ssilent of the $sacc accepted mutants dropped" \
+	    "something readelf objects to, with nothing in our output naming it"
+elif [ "$sobj" -eq 0 ]; then
+	bad "shrink accepts: readelf objected to none of the $sacc accepted" \
+	    "mutants, so nothing here classified anything"
+else
+	ok "shrink accepts classified ($sacc accepted, readelf objects to \
+$sobj of them, each named in our output)"
 fi
 
 # Garbage that is not an ELF file at all, plus an ELF with no debug info.

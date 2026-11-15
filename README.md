@@ -219,26 +219,27 @@ ok   wild line_stmt (119084 rows)
 --- robustness: truncation / corruption / non-ELF
 ok   truncation sweep (804 runs over 201 prefixes, 804 rejected, 0 crashed or hung)
 ok   corruption sweep (840 runs inside .debug_* sections, 196 rejected, 0 crashed or hung)
-ok   section-shrink sweep (410 runs over 5 sections, 197 rejected, 0 crashed or hung)
+ok   section-shrink sweep (422 runs over 5 sections, 206 rejected, 0 crashed or hung)
+ok   shrink accepts classified (216 accepted, readelf objects to 143 of them, each named in our output)
 ok   non-ELF and missing-debug-info inputs all refuse, exit 1 (6 inputs)
 ok   harness_floors_fire (11 FAIL, exit 1, at least 7, 7 named)
 ok   harness_report_fires (7 FAIL, exit 1, at least 7, 7 named)
 ok   harness_exit_checks_fire (11 FAIL, exit 1, at least 11, 11 named)
 ok   harness_oracle_fires (1 FAIL, exit 1, at least 1, 1 named)
 ok   directory argument errors cleanly
-ok   self_run_goes_red (against a mute tool: 89 passed, 76 failed, exit 1)
+ok   self_run_goes_red (against a mute tool: 89 passed, 77 failed, exit 1)
 ok   host total (4 host inputs, 80 checks)
 ok   agreement count (43 core, 28 host)
-ok   core total (138 checks from inputs built here)
+ok   core total (139 checks from inputs built here)
 
 plus 80 passed from inputs this machine happens to have: d64 cpp5 c5 wild
 of which 43 and 28 compare a fact against readelf; the rest read one
 tool alone, sweep for crashes, or check this file
-138 passed, 0 failed
+139 passed, 0 failed
 ```
 
-Two numbers, and which one is which matters more than either. 218 checks ran.
-138 of them come from inputs this file builds from source, and that is the
+Two numbers, and which one is which matters more than either. 219 checks ran.
+139 of them come from inputs this file builds from source, and that is the
 headline, because it is the figure a fresh clone reproduces on any machine
 with gcc. The other 80 come from four inputs that are host state: `-gdwarf64`
 needs gcc 11, `cpp5` needs g++, `c5` needs clang, and `wild` is whatever
@@ -254,15 +255,15 @@ arriving with the host, which is what `classv` and `zstdf` were each found
 doing.
 
 Re-measured on a fresh clone with the four conditions forced false, after the
-figures moved: `138 passed, 0 failed`, the same headline as here, with
+figures moved: `139 passed, 0 failed`, the same headline as here, with
 `host total (0 host inputs, 0 checks)`, a `plus` line reading 0, and four
 `SKIP` lines naming 64-bit DWARF, templates and `DW_AT_specification`,
 `DW_FORM_strx`/`addrx` with the `str_offsets_base` prescan, and the
-third-party producer. A clone with all four present prints the 138 and 80 in
+third-party producer. A clone with all four present prints the 139 and 80 in
 the transcript above. `core total` gates the two counters against each other against a
 literal written beside them in `t/run.sh`: deleting the line that routes a
-host input's passes into the host counter gives `FAIL core total: counted 212,
-expected 138`.
+host input's passes into the host counter gives `FAIL core total: counted 214,
+expected 139`.
 
 `host total` is the other side of that gate, and it was missing. Nothing read
 the host counter except the line that prints it, so `core total`, which
@@ -275,14 +276,16 @@ now gives `FAIL host total: 4 host inputs accounted for 4 checks, expected
 80`. On a clone with no g++, no clang, no gcc 11 and no third-party binary it
 expects 0 of them and says so.
 
-A third number says what the headline is not. Of the 138 core checks, 43 put
+A third number says what the headline is not. Of the 139 core checks, 43 put
 a fact dbginfo printed beside the same fact from readelf: seven comparisons on
 each of the six fixtures built here, plus the one `abbrevsyn` can make. The
-other 95 read readelf alone (the seven floors and `oracle_clean`), or dbginfo
-alone (its four exit statuses and the three sweeps), or neither
+other 96 read readelf alone (the seven floors and `oracle_clean`), or dbginfo
+alone (its four exit statuses and the three sweeps), or both without comparing
+a fact (the shrink-accept classification, which asks readelf whether it
+objects to the same mutant), or neither
 (`check_count`, the two totals, and this file running itself against a mute
 tool). Every one of them can fail and several have, but none of them is an
-agreement with readelf, and `138 passed` should not be read as 138 of those.
+agreement with readelf, and `139 passed` should not be read as 139 of those.
 `sqlr` is where this question comes from: 52 of its 194 "agreements with
 SQLite" turned out never to invoke the program under test at all.
 
@@ -320,7 +323,34 @@ noticed a comparator run that produced *nothing*, so one that quietly stopped
 emitting four of its checks moved the totals and nothing compared the
 totals to anything.
 
-The block above shows 73 of the 218 `ok` lines the suite prints, and only its
+The three sweeps used to score a mutant on two questions: did it crash, and
+was at least one mutant rejected. Everything else was an accept, 213 of the
+section-shrink sweep's 410 runs, counted as "did not crash" and looked at no
+further. A bound with that much room under it is where a defect sits, which is
+what happened to `classv` when a real verifier bug arrived as one more false
+accept inside its allowance. Each accept is now classified by the oracle's own
+diagnosis: readelf is asked about the same mutant, and where readelf objects,
+dbginfo's own output has to name something it could not decode. Shrinking
+`.debug_str` is the benign family, 37 accepts where every unreadable string
+prints as `<unresolved DW_FORM_strp 0x50: bad .debug_str offset>`.
+
+One was not benign. Shrinking `.debug_line` to 116 bytes leaves the second of
+two line units three bytes short of a header; readelf exits 1 saying the length
+field is wrong and the section too small, and dbginfo printed the first unit,
+exited 0, and said nothing about the second. The loop condition is
+`r.pos + 4 <= size`, so a tail shorter than a unit header was never looked at,
+and `dump_info` had the same condition over `.debug_info`. Both report the tail
+and exit 1 now.
+
+The classification was vacuous when first written, which is the part worth
+keeping. The sweep shrinks each section to 41 even fractions of its size, and
+none of those 41 leaves a tail of one to three bytes, so reverting the fix left
+the new check green on 139. The sizes now include the end of every complete
+unit plus one, two and three bytes, read out of the section itself, and the
+same revert gives `FAIL shrink accepts: 9 of the 225 accepted mutants dropped
+something readelf objects to, with nothing in our output naming it`.
+
+The block above shows 74 of the 219 `ok` lines the suite prints, and only its
 total line and the lines it does show are current. The 20 missing from it
 first were the `subprogram_pcs` and `subprogram_pcs_nonempty` pairs, one of
 each per fixture; the 33 after that were the `abbrev_exit`, `abbrev` and
@@ -330,12 +360,12 @@ four floors; then 11 for `check_count` per binary; the last 30 are
 `line_headers`, `line_headers_nonempty` and `line_headers_exit`, one of each
 per fixture. Said here instead of quietly regenerated, because the gap is the
 useful fact: a transcript is evidence only for as long as someone re-pastes
-it, and ten fixtures times twenty checks, plus five for `abbrevsyn`, plus five
+it, and ten fixtures times twenty checks, plus five for `abbrevsyn`, plus six
 robustness checks, plus four harness self-checks, plus the self-run against a
 mute tool, plus the two totals and the agreement count, is the arithmetic a
 reader should be able to do.
 
-`make test-asan` reruns all 218 under `-fsanitize=address,undefined` (also
+`make test-asan` reruns all 219 under `-fsanitize=address,undefined` (also
 clean). `ASAN_OPTIONS=exitcode=42` is load-bearing there: ASan's default exit
 status on a report is 1, also our own "malformed input" status, so
 without it the harness would wave a real memory error through as a clean
@@ -355,7 +385,7 @@ the probe's own `printf` - and exit 0. With one `realloc` down to `len` after
 the read loop the same read is a `heap-buffer-overflow`, `READ of size 1`,
 `0 bytes after 16928-byte region`, exit 42.
 
-`make overread` is that probe as a gate, counted separately from the 218
+`make overread` is that probe as a gate, counted separately from the 219
 because it is a claim about the sanitizer rather than about DWARF. It is run
 by `make test`. Deleting the `realloc` turns it red and leaves the oracle
 suite reporting its full total, which is the point: nothing else in
