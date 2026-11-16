@@ -366,6 +366,25 @@ Ranked, strongest first:
       225 accepted mutants dropped something readelf objects to, with nothing
       in our output naming it". 138 -> 139 core checks.
 
+- [x] Resolve the unit-level bases where they belong, not wherever the
+      attribute code appears
+      why: DW_AT_str_offsets_base and DW_AT_addr_base describe the unit, and
+      we prescanned the root DIE for them and then captured them again at
+      every DIE the walk passed. That is a rule the spec attaches to a
+      location, run wherever the name appeared, which is what classv was
+      found doing at all four of its attribute-table levels; there it caused
+      a false reject, here a wrong string.
+      done: measured against readelf on a hand-assembled DWARF5 CU with a
+      second str_offsets_base on a nested DW_TAG_structure_type. readelf
+      warns "CU @ 0 has multiple str_offsets_base values 0x8 and 0xc" and
+      resolves every indexed string in the unit through the last of them,
+      including the root's own name; we switched base part way down the tree
+      and printed "alpha" twice then "beta" for the same index 0. The
+      prescan now walks the whole unit and keeps the last value. The fixture
+      is built twice with the two values swapped, because a reader taking
+      the innermost base rather than the last agrees with one copy and not
+      the other. Both mutants watched red. 139 -> 143 core checks.
+
 ### Milestone 2 - constructs we currently decline
 
 - [ ] Disassemble DWARF expressions in `DW_AT_location` / `DW_AT_frame_base`

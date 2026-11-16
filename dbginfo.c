@@ -869,11 +869,10 @@ typedef struct {
 /* An index into .debug_str_offsets (DW_FORM_strx*) is relative to the CU's
  * DW_AT_str_offsets_base. We default the base to 8, the size of a 32-bit
  * DWARF5 str_offsets header, for the case where the CU declares no base.
- * shortcut: a two-pass DIE read would get this exactly right; the default is
- * shortcut: a CU whose root DIE declares no base at all (split DWARF skeleton
- * units) still falls back to 8. The root DIE is prescanned for the real base
- * before any attribute is decoded, so the fallback only bites producers that
- * omit the attribute entirely. */
+ * shortcut: a CU that declares no base at all (split DWARF skeleton units)
+ * still falls back to 8. The unit is prescanned for the real base before any
+ * attribute is decoded, so the fallback only bites producers that omit the
+ * attribute entirely. */
 static const char *strx_lookup(Elf *e, const Cu *cu, uint64_t idx,
                                const char **why)
 {
@@ -1242,22 +1241,50 @@ static int dump_cu(Elf *e, Rd *r, uint64_t cu_off, int *bad)
 			 * DIE, but nothing requires them to come first: clang emits
 			 * DW_AT_name as DW_FORM_strx1 *before* declaring the base, so a
 			 * single forward pass resolves the second CU's strings against
-			 * CU 1's base. readelf caught us doing exactly that. So scan the
-			 * root DIE's attributes once for the bases, then rewind and
-			 * decode for real. read_form only reads, so the dry pass is
-			 * free of side effects. */
+			 * CU 1's base. readelf caught us doing exactly that. So scan for
+			 * the bases first, then rewind and decode for real. read_form
+			 * only reads, so the dry pass is free of side effects.
+			 *
+			 * The scan covers the whole unit rather than the root DIE,
+			 * because both attributes describe the unit and the value that
+			 * applies is the last one declared in it, wherever that is.
+			 * Measured against the oracle on a hand-assembled CU with a
+			 * second str_offsets_base on a nested DW_TAG_structure_type:
+			 * readelf warns "CU @ 0 has multiple str_offsets_base values
+			 * 0x8 and 0xc" and resolves every indexed string in the unit
+			 * through the last of the two, including the root's own name and
+			 * the DIEs declared before it. Scanning the root alone and then
+			 * picking the base up again as the walk met it switched base
+			 * part way down the tree, so index 0 printed "alpha" for two
+			 * DIEs and "beta" for the third where readelf prints "beta"
+			 * three times. Reversing the two values in the fixture shows the
+			 * rule is "last in the unit", not "the innermost one". */
 			Rd pre = *r;
 			Cu tmp = cu;
-			for (size_t i = 0; i < a->nattr; i++) {
-				Val v;
-				if (!read_form(&pre, e, &tmp, a->attr[i].form,
-				               a->attr[i].iconst, &v, 0))
-					break;	/* malformed; the real pass will report it */
-				if (a->attr[i].at == DW_AT_str_offsets_base)
-					cu.str_off_base = v.u;
-				else if (a->attr[i].at == DW_AT_addr_base)
-					cu.addr_base = v.u;
+			const Abbrev *pa = a;
+			for (;;) {
+				if (pa) {
+					for (size_t i = 0; i < pa->nattr; i++) {
+						Val v;
+						if (!read_form(&pre, e, &tmp, pa->attr[i].form,
+						               pa->attr[i].iconst, &v, 0))
+							goto prescanned;
+						if (pa->attr[i].at == DW_AT_str_offsets_base)
+							cu.str_off_base = v.u;
+						else if (pa->attr[i].at == DW_AT_addr_base)
+							cu.addr_base = v.u;
+					}
+				}
+				if (pre.pos >= cu_end)
+					break;
+				uint64_t pcode = rd_uleb(&pre);
+				if (pre.err)
+					break;
+				pa = pcode ? abbrev_find(&tab, pcode) : NULL;
+				if (pcode && !pa)
+					break;	/* malformed; the real pass reports it */
 			}
+prescanned: ;
 		}
 		char tb[64];
 		printf("<%d><0x%" PRIx64 "> %s (abbrev %" PRIu64 ")%s\n", depth,
@@ -1278,12 +1305,6 @@ static int dump_cu(Elf *e, Rd *r, uint64_t cu_off, int *bad)
 				rc = 0;
 				goto done;
 			}
-			/* Bases must be captured as we go: later strx/addrx
-			 * attributes in this same CU resolve through them. */
-			if (a->attr[i].at == DW_AT_str_offsets_base)
-				cu.str_off_base = v.u;
-			else if (a->attr[i].at == DW_AT_addr_base)
-				cu.addr_base = v.u;
 			char ab[64];
 			printf("    %s = ",
 			       lookup(attrs, sizeof attrs / sizeof *attrs,

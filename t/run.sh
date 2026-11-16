@@ -40,12 +40,12 @@ agree=0          # core checks that compared a fact of ours against readelf's
 hagree=0         # the same, for the host inputs
 host_now=0        # set while a host-dependent input is being checked
 # The figure a clone reproduces, written down so the two counters can be gated
-# against each other. 6 core fixtures x 20 checks, plus 5 for abbrevsyn, plus 6
-# robustness checks, plus 4 harness self-checks, plus the self-run against a
+# against each other. 6 core fixtures x 20 checks, plus 5 for abbrevsyn, plus 4
+# for the two nested-base fixtures, plus 6 robustness checks, plus 4 harness self-checks, plus the self-run against a
 # mute tool, plus the host and agreement totals, plus this check itself. If a host input's passes ever leak
 # into the core counter, or a check is added to a core fixture without the
 # arithmetic being redone, this goes red.
-core_expected=139
+core_expected=143
 ok()   { if [ "$host_now" -eq 1 ]; then hpass=$((hpass+1)); else pass=$((pass+1)); fi
          printf 'ok   %s\n' "$*"; }
 bad()  { fail=$((fail+1))
@@ -201,6 +201,91 @@ cat > "$work/src/abbrev.s" <<'ASM'
 	.byte	0		/* end of table */
 ASM
 abbrev_only=$(build abbrevsyn gcc -c "$S/abbrev.s")
+
+# A second hand-assembled fixture, for a unit-level attribute carried by a
+# DIE that is not the unit's root.
+#
+# DW_AT_str_offsets_base describes the unit: every DW_FORM_strx index in it is
+# an offset from that base. DWARF5 puts it on the root DIE and no compiler
+# emits a second one, so nothing in the corpus can say what happens when one
+# turns up deeper in the tree, and we were resolving indexed strings through
+# whichever base the walk had last passed. readelf scans the unit, warns, and
+# uses the LAST base declared anywhere in it for every DIE including the ones
+# before the declaration. That is a rule attached to a location, run instead
+# wherever the attribute code appeared, which is what classv was found doing
+# at all four of its attribute-table levels.
+#
+# Two copies with the pair of base values reversed, because a reader that took
+# the innermost base rather than the last one agrees with the first fixture and
+# not the second: 8 then 12 must resolve index 0 to "beta" everywhere, 12 then
+# 8 to "alpha" everywhere.
+cat > "$S/base.in" <<'ASM'
+	.section	.debug_str,"MS",@progbits,1
+.Lalpha: .asciz "alpha"
+.Lbeta:  .asciz "beta"
+.Lgamma: .asciz "gamma"
+
+	.section	.debug_str_offsets,"",@progbits
+	.long	16			/* unit_length */
+	.short	5			/* version */
+	.short	0			/* padding */
+	.long	.Lalpha - .debug_str	/* [0] at offset 8 */
+	.long	.Lbeta  - .debug_str	/* [1] at offset 12 */
+	.long	.Lgamma - .debug_str	/* [2] at offset 16 */
+
+	.section	.debug_abbrev,"",@progbits
+	.uleb128 1
+	.uleb128 0x11		/* DW_TAG_compile_unit */
+	.byte	1
+	.uleb128 0x03		/* DW_AT_name */
+	.uleb128 0x25		/* DW_FORM_strx1 */
+	.uleb128 0x72		/* DW_AT_str_offsets_base */
+	.uleb128 0x17		/* DW_FORM_sec_offset */
+	.uleb128 0
+	.uleb128 0
+	.uleb128 2
+	.uleb128 0x13		/* DW_TAG_structure_type */
+	.byte	1
+	.uleb128 0x03
+	.uleb128 0x25
+	.uleb128 0x72		/* the unit's attribute, on a nested DIE */
+	.uleb128 0x17
+	.uleb128 0
+	.uleb128 0
+	.uleb128 3
+	.uleb128 0x34		/* DW_TAG_variable */
+	.byte	0
+	.uleb128 0x03
+	.uleb128 0x25
+	.uleb128 0
+	.uleb128 0
+	.byte	0
+
+	.section	.debug_info,"",@progbits
+	.long	.Lcu_end - .Lcu_start
+.Lcu_start:
+	.short	5		/* version */
+	.byte	1		/* DW_UT_compile */
+	.byte	8		/* address_size */
+	.long	0		/* debug_abbrev_offset */
+	.uleb128 1		/* root */
+	.byte	0		/*   DW_AT_name = strx1 0 */
+	.long	@ROOT@		/*   DW_AT_str_offsets_base */
+	.uleb128 2		/* nested structure_type */
+	.byte	0		/*   DW_AT_name = strx1 0 */
+	.long	@NEST@		/*   a second DW_AT_str_offsets_base */
+	.uleb128 3		/* its child */
+	.byte	0		/*   DW_AT_name = strx1 0 */
+	.uleb128 0		/* end of the structure_type's children */
+	.uleb128 0		/* end of the root's children */
+.Lcu_end:
+ASM
+gen_base() {   # gen_base NAME ROOTBASE NESTEDBASE
+	sed -e "s/@ROOT@/$2/" -e "s/@NEST@/$3/" "$S/base.in" > "$S/$1.s"
+	build "$1" gcc -c "$S/$1.s"
+}
+basesyn=$(gen_base basesyn 8 12)
+basesyn_rev=$(gen_base basesyn_rev 12 8)
 
 # ---------------------------------------------------------------- extractor
 cat > "$work/cmp.py" <<'PY'
@@ -1044,6 +1129,34 @@ elif [ "$junk_ok" -eq 1 ]; then
 else
 	bad "non-ELF input did not error cleanly"
 fi
+
+# The nested unit-level attribute, against readelf. Two checks, because the
+# oracle objecting to the fixture and the two tools resolving the same strings
+# are different claims: readelf warns about the duplicate base, and a run where
+# it stopped warning would mean the fixture had stopped being malformed.
+for bs in $basesyn $basesyn_rev; do
+	[ -n "$bs" ] || continue
+	readelf --debug-dump=info "$work/$bs" >"$work/$bs.re" 2>"$work/$bs.err"
+	rn=$(sed -n 's/.*DW_AT_name *: (indexed string: [0-9]*): //p' \
+		"$work/$bs.re" | tr '\n' ' ')
+	mn=$("$DD" --info "$work/$bs" 2>/dev/null \
+		| sed -n 's/^    DW_AT_name = "\(.*\)"$/\1/p' | tr '\n' ' ')
+	if ! grep -q 'multiple str_offsets_base' "$work/$bs.err"; then
+		bad "$bs oracle (readelf did not object to the second" \
+		    "str_offsets_base; the fixture no longer reaches the case)"
+	elif [ "$(printf '%s' "$rn" | wc -w)" -ne 3 ]; then
+		bad "$bs oracle (readelf resolved $(printf '%s' "$rn" | wc -w)" \
+		    "indexed names, expected 3)"
+	else
+		ok "$bs oracle (readelf warns about the duplicate base and" \
+		   "resolves 3 indexed names)"
+	fi
+	if [ "$rn" = "$mn" ]; then
+		ok "$bs names ($rn)"
+	else
+		bad "$bs names: readelf [$rn] ours [$mn]"
+	fi
+done
 
 # --------------------------------------------- the harness's own assertions
 # Every green line above is a claim that an assertion ran and agreed. Nothing
