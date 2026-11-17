@@ -157,8 +157,9 @@ if command -v clang >/dev/null; then
 	# DW_FORM_strx*/addrx*, which gcc only emits for split DWARF.
 	hadd "$(build c5 clang -g -O0 "$S/main.c" "$S/lib.c")"
 else
-	printf 'SKIP no clang, so DW_FORM_strx/addrx and the str_offsets_base\n'
-	printf '     prescan are untested here\n'
+	printf 'SKIP no clang, so DW_FORM_strx/addrx, the str_offsets_base\n'
+	printf '     prescan and DW_LNCT_MD5 in the file table are untested\n'
+	printf '     here: gcc emits none of them\n'
 fi
 
 # A hand-assembled .debug_abbrev, and nothing else in the file.
@@ -590,12 +591,28 @@ def readelf_linehdr():
         if mode == "dir":
             recs.append("u%d dir [%s] %s" % (unit, p[0], nm))
         else:
-            # clang emits DW_LNCT_MD5, and readelf puts the checksum in the
+            # clang emits DW_LNCT_MD5 and readelf puts the checksum in the
             # same tab-separated field as the directory index, space
-            # separated. The MD5 itself is dropped: we do not print it, which
-            # is a fact readelf has and we do not, recorded in the README.
-            recs.append("u%d file [%s] dir=%s %s"
-                        % (unit, p[0], p[1].split()[0], nm))
+            # separated. It used to be dropped here, the one fact in these
+            # two tables readelf had and we did not.
+            #
+            # The two renderings disagree, and a third oracle settles which
+            # is which: readelf prints 0x26c0113b2c8bdf9b550f5ebac1530842
+            # for main.c, we print 420853c1ba5e0f559bdf8b2c3b11c026, and
+            # `md5sum main.c` is the second of those. readelf renders a
+            # DW_FORM_data16 as one little-endian integer, so its 16 bytes
+            # come out in reverse storage order. Fold readelf's spelling to
+            # storage order rather than ours to readelf's, because md5sum is
+            # the authority for which way round an MD5 goes and neither of
+            # these two tools is.
+            f = p[1].split()
+            md5 = "-"
+            if len(f) > 1 and f[1].startswith("0x"):
+                h = f[1][2:]
+                md5 = "".join(reversed([h[i:i + 2]
+                                        for i in range(0, len(h), 2)]))
+            recs.append("u%d file [%s] dir=%s md5=%s %s"
+                        % (unit, p[0], f[0], md5, nm))
     return recs
 
 def mine_linehdr():
@@ -621,12 +638,14 @@ def mine_linehdr():
             else:
                 mode = None
         elif mode == "file":
-            m = re.match(r"\s+\[(\d+)\] dir=(\d+) (.*)$", ln)
+            m = re.match(r"\s+\[(\d+)\] dir=(\d+) "
+                         r"(?:md5=0x([0-9a-f]{32}) )?(.*)$", ln)
             if not m:
                 mode = None
             elif ver >= 5 or m.group(1) != "0":
-                recs.append("u%d file [%s] dir=%s %s"
-                            % (unit, m.group(1), m.group(2), m.group(3)))
+                recs.append("u%d file [%s] dir=%s md5=%s %s"
+                            % (unit, m.group(1), m.group(2),
+                               m.group(3) or "-", m.group(4)))
     return recs, rc
 
 def report(check, a, b, kind="set"):

@@ -1430,6 +1430,7 @@ static int dump_abbrev(Elf *e)
 typedef struct {
 	const char *name;
 	uint64_t dir;
+	const uint8_t *md5;	/* DW_LNCT_MD5, 16 bytes in .debug_line */
 } FileEnt;
 
 static void fv_push(FileEnt **v, size_t *n, size_t *cap, FileEnt f)
@@ -1573,7 +1574,7 @@ static int dump_line_prog(Elf *e, Rd *r, uint64_t unit_off, int verbose)
 		uint64_t fcount = rd_uleb(r);
 		if (r->err || fcount > unit_end) { free(fforms); rc = 0; goto out; }
 		for (uint64_t i = 0; i < fcount && rc; i++) {
-			FileEnt f = { NULL, 0 };
+			FileEnt f = { NULL, 0, NULL };
 			for (unsigned j = 0; j < ffc; j++) {
 				Val v;
 				if (!line_entry_val(r, e, &cu, fforms[2 * j + 1], &v)) {
@@ -1584,6 +1585,9 @@ static int dump_line_prog(Elf *e, Rd *r, uint64_t unit_off, int verbose)
 					f.name = v.str;
 				else if (fforms[2 * j] == DW_LNCT_directory_index)
 					f.dir = v.u;
+				else if (fforms[2 * j] == DW_LNCT_MD5 &&
+				         v.kind == V_BLOCK && v.blklen == 16)
+					f.md5 = v.blk;
 			}
 			if (!rc)
 				break;
@@ -1610,7 +1614,8 @@ static int dump_line_prog(Elf *e, Rd *r, uint64_t unit_off, int verbose)
 			}
 			dirs[ndirs++] = (char *)(uintptr_t)v.str;
 		}
-		fv_push(&files, &nfiles, &cfiles, (FileEnt){ NULL, 0 });	/* index 0 */
+		fv_push(&files, &nfiles, &cfiles,
+		        (FileEnt){ NULL, 0, NULL });	/* index 0 */
 		for (;;) {
 			Val v;
 			if (!read_form(r, e, &cu, DW_FORM_string, 0, &v, 0)) {
@@ -1619,7 +1624,7 @@ static int dump_line_prog(Elf *e, Rd *r, uint64_t unit_off, int verbose)
 			}
 			if (!v.str || !*v.str)
 				break;
-			FileEnt f = { v.str, rd_uleb(r) };
+			FileEnt f = { v.str, rd_uleb(r), NULL };
 			(void)rd_uleb(r);	/* mtime */
 			(void)rd_uleb(r);	/* length */
 			if (r->err) {
@@ -1644,9 +1649,21 @@ static int dump_line_prog(Elf *e, Rd *r, uint64_t unit_off, int verbose)
 			printf("    [%zu] %s\n", i + dbase,
 			       dirs[i] ? dirs[i] : "(none)");
 		printf("  files:\n");
-		for (size_t i = 0; i < nfiles; i++)
-			printf("    [%zu] dir=%" PRIu64 " %s\n", i, files[i].dir,
-			       files[i].name ? files[i].name : "(none)");
+		for (size_t i = 0; i < nfiles; i++) {
+			printf("    [%zu] dir=%" PRIu64 " ", i, files[i].dir);
+			/* clang records a DW_LNCT_MD5 of every source file and
+			 * readelf prints it; we read past it and the comparison
+			 * dropped the column, so it was the one fact in these two
+			 * tables the oracle had and we did not. Same order as
+			 * readelf: Entry, Dir, MD5, Name. */
+			if (files[i].md5) {
+				printf("md5=0x");
+				for (int b = 0; b < 16; b++)
+					printf("%02x", files[i].md5[b]);
+				putchar(' ');
+			}
+			printf("%s\n", files[i].name ? files[i].name : "(none)");
+		}
 	}
 
 	if (prog_start > unit_end || prog_start < r->pos) {
@@ -1730,7 +1747,7 @@ static int dump_line_prog(Elf *e, Rd *r, uint64_t unit_off, int verbose)
 				if (ver <= 4) {
 					Val v;
 					if (read_form(r, e, &cu, DW_FORM_string, 0, &v, 0)) {
-						FileEnt f = { v.str, rd_uleb(r) };
+						FileEnt f = { v.str, rd_uleb(r), NULL };
 						(void)rd_uleb(r);
 						(void)rd_uleb(r);
 						fv_push(&files, &nfiles, &cfiles, f);

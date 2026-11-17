@@ -229,12 +229,21 @@ Ranked, strongest first:
       of --line-headers, which was the fourth flag whose status nothing
       read). 120 -> 138 core checks, 68 -> 80 from the host, 43 of 138 are
       now readelf comparisons.
+      landed since: DW_LNCT_MD5. clang records the checksum of every source
+      file, readelf prints it, we read past it and the column was dropped
+      before comparing. It is read and compared now. The two renderings
+      disagreed and neither tool could settle it: readelf prints
+      0x26c0113b2c8bdf9b550f5ebac1530842 for main.c and we print
+      420853c1ba5e0f559bdf8b2c3b11c026, the same bytes reversed, and
+      `md5sum main.c` is the second, so readelf renders a DW_FORM_data16 as
+      one little-endian integer. The harness folds readelf's spelling to
+      storage order on that measurement rather than on preference. gcc emits
+      no MD5, so the column exists only where clang is installed and the
+      SKIP line says so. Two mutants watched red, our bytes in readelf's
+      order and the attribute not read at all, both FAIL c5 line_headers.
       remains: the join itself, directory text prepended to the file name per
       row, which readelf renders as a `CU:` header in decodedline rather than
-      per row. And clang's DW_LNCT_MD5, which readelf prints in the file
-      table and we do not read at all: the column is dropped before
-      comparing, and it is the only fact in these two tables that readelf has
-      and we have not.
+      per row.
 
 ### Milestone 1a - the harness, audited against four defects found elsewhere
 

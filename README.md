@@ -75,7 +75,7 @@ binary with debug info if one exists, then for each one extracts and compares:
 | every abbreviation declaration: offset, code, tag, children, (attribute, form, implicit value) | `--debug-dump=abbrev` | `--abbrev` |
 | (file, line, address) per line-table row | `--debug-dump=decodedline` | `--line` |
 | is_stmt per row | `--debug-dump=decodedline` | `--line` |
-| the directory and file tables per line unit: entry number, directory index, name | `--debug-dump=rawline` | `--line-headers` |
+| the directory and file tables per line unit: entry number, directory index, MD5, name | `--debug-dump=rawline` | `--line-headers` |
 
 2778 abbreviation declaration lines across the eleven binaries agree with
 binutils. The number is here because the commit that added the comparison
@@ -95,12 +95,27 @@ the wild Go binary had the same off-by-one across 2264 entries. The file
 table was already right, because it pads index 0. Reverting the one-line fix
 gives `FAIL g4 line_headers`, `g4opt`, `g3` and `wild`.
 
-What the comparison does not cover: clang emits `DW_LNCT_MD5` in its DWARF 5
-file table and readelf prints the checksum, which we do not read at all, so
-that column is dropped before comparing. It is the one fact in these two
-tables that readelf has and we have not. Nor is the join itself compared,
-directory text prepended to file name per row, which `decodedline` renders as
-a `CU:` header rather than per row.
+`DW_LNCT_MD5` was the one fact in these two tables readelf had and we had
+not: clang records the checksum of every source file it compiled, readelf
+prints it, and we read past it, so the column was dropped before comparing.
+It is read and printed now, and the comparison covers it.
+
+The two renderings disagreed, and the interesting part is that neither tool
+could settle it. readelf prints `0x26c0113b2c8bdf9b550f5ebac1530842` for
+`main.c`; we print `420853c1ba5e0f559bdf8b2c3b11c026`, the same sixteen bytes
+in the opposite order. `md5sum main.c` is the second of the two, so readelf is
+rendering a `DW_FORM_data16` as one little-endian integer and we are printing
+the bytes as stored. The harness folds readelf's spelling to storage order,
+not ours to readelf's, on that measurement rather than on preference. Two
+mutations were watched: printing our bytes in readelf's order and not reading
+`DW_LNCT_MD5` at all each give `FAIL c5 line_headers`.
+
+gcc emits no MD5, so this column exists only where clang is installed, and
+the `SKIP` line for a machine without clang says so.
+
+What the comparison still does not cover is the join itself, directory text
+prepended to file name per row, which `decodedline` renders as a `CU:` header
+rather than per row.
 
 Beside each of those seven comparisons is a floor asserting readelf found
 something to compare, because two empty lists are equal and the comparison
