@@ -385,6 +385,25 @@ Ranked, strongest first:
       the innermost base rather than the last agrees with one copy and not
       the other. Both mutants watched red. 139 -> 143 core checks.
 
+- [x] Audit the harness for a check whose oracle is the subject
+      why: derx found three stdin assertions comparing derx with derx, and
+      vtparse found the only file in its suite that the subject itself had
+      written. Neither shows up as a failure, so the only way to know is to
+      list every invocation and name what judges it.
+      done: ruled out. Every dbginfo run in t/run.sh is inside cmp.py, where
+      the answer goes against readelf, or a sweep or junk input, where only
+      the exit status is read, or the two nested-base fixtures, which go
+      against readelf too. No check takes a dbginfo run as its expected
+      value, and no fixture is produced by dbginfo: gcc, g++, clang and gas
+      write all thirteen and the wild binary comes off the machine.
+      make overread does feed dbginfo its own binary, but the verdict there
+      comes from the sanitizer, not from the output.
+      The audit found a different defect in the nested-base check written
+      an hour before it: the two name lists were compared with neither exit
+      status read, so either tool could have printed the right answer and
+      then died. Both are read now, and both halves watched red with a
+      wrapper that passes the output through and exits 1. No new checks.
+
 ### Milestone 2 - constructs we currently decline
 
 - [ ] Disassemble DWARF expressions in `DW_AT_location` / `DW_AT_frame_base`

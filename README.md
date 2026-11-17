@@ -223,7 +223,7 @@ ok   section-shrink sweep (422 runs over 5 sections, 206 rejected, 0 crashed or 
 ok   shrink accepts classified (216 accepted, readelf objects to 143 of them, each named in our output)
 ok   non-ELF and missing-debug-info inputs all refuse, exit 1 (6 inputs)
 ok   basesyn oracle (readelf warns about the duplicate base and resolves 3 indexed names)
-ok   basesyn names (beta beta beta )
+ok   basesyn names (beta beta beta , both tools exit 0)
 ok   harness_floors_fire (11 FAIL, exit 1, at least 7, 7 named)
 ok   harness_report_fires (7 FAIL, exit 1, at least 7, 7 named)
 ok   harness_exit_checks_fire (11 FAIL, exit 1, at least 11, 11 named)
@@ -324,6 +324,27 @@ readelf comparisons printed beside it. The guard that was there before only
 noticed a comparator run that produced *nothing*, so one that quietly stopped
 emitting four of its checks moved the totals and nothing compared the
 totals to anything.
+
+Nothing here is checked against itself. That was audited rather than assumed,
+after `derx` found three stdin assertions comparing `derx` with `derx` and
+`vtparse` found the one file in its suite that the subject had written. Every
+invocation of dbginfo in `t/run.sh` is either inside `cmp.py`, where the
+answer is compared against readelf, or a sweep and a junk input, where the
+only thing read is an exit status, or the two nested-base fixtures, which go
+against readelf as well. No check takes a dbginfo run as the expected value,
+and no fixture is produced by dbginfo: gcc, g++, clang and gas write all
+thirteen, and the wild binary comes off the machine. `make overread` does feed
+dbginfo its own binary, but the verdict there comes from the sanitizer rather
+than from the output.
+
+What the audit did find was in the nested-base check written an hour earlier.
+It compared readelf's name list with dbginfo's and read neither exit status,
+so either tool could have printed the right answer and then died. That is the
+defect `gitobj` had in its 1498-object sweep for as long as the sweep existed.
+Both statuses are read now, and both halves were watched: a wrapper that
+passes dbginfo's output through and exits 1 gives `FAIL basesyn names: dbginfo
+exited 1`, and one that does the same to readelf gives `FAIL basesyn oracle
+(readelf exited 1 on the fixture)`.
 
 `DW_AT_str_offsets_base` is where a rule was being applied at the wrong
 level. It describes the unit: every `DW_FORM_strx` index in that unit is an

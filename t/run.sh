@@ -1137,11 +1137,22 @@ fi
 for bs in $basesyn $basesyn_rev; do
 	[ -n "$bs" ] || continue
 	readelf --debug-dump=info "$work/$bs" >"$work/$bs.re" 2>"$work/$bs.err"
+	rerc=$?
 	rn=$(sed -n 's/.*DW_AT_name *: (indexed string: [0-9]*): //p' \
 		"$work/$bs.re" | tr '\n' ' ')
-	mn=$("$DD" --info "$work/$bs" 2>/dev/null \
-		| sed -n 's/^    DW_AT_name = "\(.*\)"$/\1/p' | tr '\n' ' ')
-	if ! grep -q 'multiple str_offsets_base' "$work/$bs.err"; then
+	# Both exit statuses are read. The first draft of this check took the
+	# oracle's stdout and the subject's stdout and compared the two name
+	# lists alone, which is the shape gitobj's 1498-object sweep had for as
+	# long as it existed: a tool that prints the right answer and then dies
+	# counts as agreement. readelf exits 0 here and warns on stderr, which
+	# is what the first branch below requires, and dbginfo must exit 0 too.
+	"$DD" --info "$work/$bs" >"$work/$bs.mine" 2>/dev/null
+	mrc=$?
+	mn=$(sed -n 's/^    DW_AT_name = "\(.*\)"$/\1/p' "$work/$bs.mine" \
+		| tr '\n' ' ')
+	if [ "$rerc" -ne 0 ]; then
+		bad "$bs oracle (readelf exited $rerc on the fixture)"
+	elif ! grep -q 'multiple str_offsets_base' "$work/$bs.err"; then
 		bad "$bs oracle (readelf did not object to the second" \
 		    "str_offsets_base; the fixture no longer reaches the case)"
 	elif [ "$(printf '%s' "$rn" | wc -w)" -ne 3 ]; then
@@ -1151,8 +1162,10 @@ for bs in $basesyn $basesyn_rev; do
 		ok "$bs oracle (readelf warns about the duplicate base and" \
 		   "resolves 3 indexed names)"
 	fi
-	if [ "$rn" = "$mn" ]; then
-		ok "$bs names ($rn)"
+	if [ "$mrc" -ne 0 ]; then
+		bad "$bs names: dbginfo exited $mrc"
+	elif [ "$rn" = "$mn" ]; then
+		ok "$bs names ($rn, both tools exit 0)"
 	else
 		bad "$bs names: readelf [$rn] ours [$mn]"
 	fi
