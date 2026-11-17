@@ -199,13 +199,24 @@ Ranked, strongest first:
       zero sanitizer reports and zero abnormal exits. The `rd_take`
       chokepoint was holding. The blind spot was real; the bug behind it was
       not there.
-- [ ] Give each section its own exactly sized allocation under a debug flag
+- [x] Give each section its own exactly sized allocation under a debug flag
       why: the trim above makes the end of the FILE visible to ASan and
       nothing more. A read that walks off `.debug_info` into `.debug_abbrev`
       is still inside one live allocation, which is the arena problem `jsonc`
       answers with `-DJSONC_ARENA_DEBUG`: copy each section out under a flag,
       run the suite both ways, and the section boundaries become sanitizer
       boundaries. Today only the cursor's length check stands there.
+      done: measured first. A deliberate e->info->data[e->info->size] behind
+      -DDBGINFO_PLANT_SECTION_OVERREAD printed one line of probe output and
+      exited 0 with nothing from the sanitizer, the read having landed in the
+      section the linker put next. -DDBGINFO_SECTION_COPY copies each
+      .debug_* section into an allocation of exactly its own size once the
+      names are resolved, and the same plant is then heap-buffer-overflow,
+      READ of size 1, 0 bytes after 35611-byte region. Output is
+      byte-identical both ways. dbginfo-asan carries the flag, so make
+      test-asan runs the whole suite with section boundaries visible, and
+      make secread is the gate, run by make test: without the copy it cannot
+      pass. No new checks in t/run.sh, 143 core.
 - [ ] Compare `DW_AT_type` reference targets, by resolving each reference and
       checking both tools name the same DIE
       why: a CU-relative vs section-relative mix-up in `DW_FORM_ref4` would

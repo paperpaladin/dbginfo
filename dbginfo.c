@@ -505,6 +505,7 @@ typedef struct {
 	uint64_t flags;
 	uint32_t type;
 	int truncated;		/* header claims bytes the file does not contain */
+	uint8_t *owned;		/* set under DBGINFO_SECTION_COPY; freed in main */
 } Sec;
 
 typedef struct {
@@ -716,6 +717,34 @@ static void elf_load(Elf *e, const char *path)
 	e->line = find_sec(e, ".debug_line");
 	e->str_off = find_sec(e, ".debug_str_offsets");
 	e->addr = find_sec(e, ".debug_addr");
+
+#ifdef DBGINFO_SECTION_COPY
+	/* The end of a section is not a boundary any sanitizer can see. The
+	 * whole file is one allocation and every section is a pointer into it,
+	 * so a read that walks off .debug_info and into .debug_abbrev stays
+	 * inside one live object and ASan says nothing: trimming the file
+	 * buffer to its exact length made the end of the FILE visible and
+	 * nothing more. Under this flag each section we decode gets its own
+	 * allocation of exactly its own size, so section boundaries become
+	 * allocation boundaries and every length this program takes out of the
+	 * DWARF data is policed rather than only the outermost one. jsonc
+	 * answers the same problem the same way with -DJSONC_ARENA_DEBUG, and
+	 * runs its suite both ways; here the sanitiser build is the one that
+	 * carries it, and `make secread` is the gate that it works.
+	 *
+	 * Names are resolved by now, so this runs over the table by name
+	 * rather than over the seven pointers above, which would need the
+	 * const cast off and would miss any .debug_* section added later. */
+	for (size_t i = 0; i < e->nsec; i++) {
+		Sec *sc = &e->sec[i];
+		if (!sc->data || !sc->size || !sc->name ||
+		    strncmp(sc->name, ".debug_", 7) != 0)
+			continue;
+		sc->owned = xmalloc(sc->size);
+		memcpy(sc->owned, sc->data, sc->size);
+		sc->data = sc->owned;
+	}
+#endif
 
 	/* shortcut: SHF_COMPRESSED / .zdebug_* sections would need zlib or
 	 * zstd, which we refuse to link. Say so instead of printing garbage.
@@ -1326,6 +1355,15 @@ static int dump_info(Elf *e)
 {
 	if (!e->info)
 		die("no .debug_info section (compile with -g?)");
+#ifdef DBGINFO_PLANT_SECTION_OVERREAD
+	/* Not a defect: a deliberate read one byte past the end of
+	 * .debug_info, compiled in only for `make secread`. Without
+	 * -DDBGINFO_SECTION_COPY this byte belongs to whatever section the
+	 * linker put next, inside the one allocation holding the file, and the
+	 * sanitizer has nothing to say about it. */
+	fprintf(stderr, "dbginfo: probe: byte past end of .debug_info = 0x%02x\n",
+	        e->info->data[e->info->size]);
+#endif
 	printf("== .debug_info (%zu bytes) ==\n", e->info->size);
 	Rd r = rd_at(e->info->data, e->info->size, 0);
 	int bad = 0;
@@ -1936,6 +1974,8 @@ int main(int argc, char **argv)
 	if (want_info) ok &= dump_info(&e);
 	if (want_line) ok &= dump_line(&e, line_verbose);
 	/* Free so ASan's leak checker can police the parse paths. */
+	for (size_t i = 0; i < e.nsec; i++)
+		free(e.sec[i].owned);
 	free(e.sec);
 	free(e.file);
 	return ok ? 0 : 1;

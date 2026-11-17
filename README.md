@@ -185,6 +185,7 @@ DIE for the bases before decoding any attribute.
 $ make test
 cc -std=c11 -O2 -g -Wall -Wextra -Wshadow -Wpedantic -o dbginfo dbginfo.c
 [overread] the sanitizer sees the end of the file buffer
+[secread] the sanitizer sees the end of .debug_info
 ./t/run.sh
 --- wild binary: /usr/bin/host-spawn
 --- oracle: readelf --debug-dump=info / =decodedline
@@ -447,7 +448,8 @@ mute tool, plus the two totals and the agreement count, is the arithmetic a
 reader should be able to do.
 
 `make test-asan` reruns all 223 under `-fsanitize=address,undefined` (also
-clean). `ASAN_OPTIONS=exitcode=42` is load-bearing there: ASan's default exit
+clean), with `-DDBGINFO_SECTION_COPY` so that every section boundary in that
+run is an allocation boundary. `ASAN_OPTIONS=exitcode=42` is load-bearing there: ASan's default exit
 status on a report is 1, also our own "malformed input" status, so
 without it the harness would wave a real memory error through as a clean
 diagnostic.
@@ -473,6 +475,26 @@ suite reporting its full total, which is the point: nothing else in
 the harness can see the difference between a sanitizer that is watching the
 end of the file and one that is not.
 
+The end of a section is a separate claim, and the trim said nothing about it.
+The file is one allocation and the sections are pointers into it, so a read
+one byte past the end of `.debug_info` lands in whatever section the linker
+put next and stays inside the same live object. Measured with a deliberate
+`e->info->data[e->info->size]` behind `-DDBGINFO_PLANT_SECTION_OVERREAD`: one
+line of probe output, exit 0, nothing from the sanitizer, in a program where
+every section length comes out of the file.
+
+`-DDBGINFO_SECTION_COPY` copies each `.debug_*` section into an allocation of
+exactly its own size after the section names are resolved, and the same plant
+is then `heap-buffer-overflow`, `READ of size 1`, `0 bytes after 35611-byte
+region`. Output is byte-identical both ways. `dbginfo-asan` is built with the
+flag, so `make test-asan` runs all 223 checks with section boundaries the
+sanitizer can see, and `make secread` is the gate, run by `make test`: it
+compiles the plant with the copy and fails unless the report arrives. Without
+the copy that gate cannot pass, which is the measurement rather than a
+decoration. The release build keeps the sections as pointers into the file, so
+the speed and the coverage are both kept instead of one being traded away
+quietly, which is what `jsonc` does with `-DJSONC_ARENA_DEBUG`.
+
 A zero-byte file gets no buffer at all rather than a one-byte one. One spare
 byte is the same blindness in miniature, and nothing can read it either way:
 the cursor refuses every read at length 0 and `elf_load` dies on the magic
@@ -483,8 +505,8 @@ The `wild` row depends on what the machine happens to have installed. Here it
 is a Go binary (`/usr/bin/host-spawn`, 80 CUs, 41409 named DIEs, 122180 line
 rows), decompressed with `objcopy --decompress-debug-sections` first because its
 debug sections are `SHF_COMPRESSED`. It is the strongest oracle here and the
-least reproducible, which is why its 17 checks are in the host counter rather
-than the headline. Each fixture contributes 17 checks.
+least reproducible, which is why its 20 checks are in the host counter rather
+than the headline. Each fixture contributes 20 checks.
 
 One fixture is not compiled from C at all. `abbrevsyn` is a hand-assembled
 `.debug_abbrev` section with nothing else in the file, and it exists because
@@ -558,14 +580,13 @@ What does not work.
   the index or offset; `.debug_loclists`, `.debug_rnglists`, `.debug_loc` and
   `.debug_ranges` are never read. On `-O2` output this hides the real address
   ranges of inlined code.
-- The sanitizer can see the end of the file and not the end of a section.
-  The trim above makes an over-read past the last byte of the file a report;
-  a read that walks off the end of `.debug_info` and into `.debug_abbrev` is
-  still inside one live allocation and no sanitizer can see it. Only the
-  cursor's own length check stands there, which is why the truncation,
-  corruption and section-shrink sweeps exist. Copying each section into its
-  own exactly sized allocation under a debug flag, the way `jsonc` does with
-  `-DJSONC_ARENA_DEBUG`, would close it; that is not done.
+- Section boundaries are allocation boundaries only in the sanitiser build.
+  In the release build every `.debug_*` section is a pointer into the one
+  allocation holding the file, so a read that walks off `.debug_info` and
+  into `.debug_abbrev` stays inside a live object and only the cursor's own
+  length check stands there. `-DDBGINFO_SECTION_COPY` gives each section its
+  own exactly sized allocation and `dbginfo-asan` carries it, so the whole
+  suite runs once that way; `make secread` is the gate.
 - Sections we never look at: `.debug_frame`/`.eh_frame` (no CFI
   decoding at all), `.debug_macro`, `.debug_names`, `.debug_pubnames`,
   `.debug_aranges`, `.debug_types`.
