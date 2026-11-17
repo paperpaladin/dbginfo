@@ -565,13 +565,26 @@ agreements = 0
 # name rather than a row of the table. readelf does not print it; we print it
 # as a placeholder so that the numbering a reader sees is the numbering the
 # rows use.
+# The join is compared as well as the two tables, and readelf's own entry
+# numbers are what make that cheap: rawline prints the DWARF index of each
+# directory, so a file entry's index can be looked up in readelf's table
+# directly, with no base arithmetic on this side at all. Ours has to apply the
+# base, which is where the off-by-one fixed in the listing would have been
+# reintroduced.
+#
+# The join rule is shared between the two sides and so is not under test here:
+# an absolute file name stands alone, index 0 in DWARF 2-4 means the CU's
+# compilation directory and is not in the table, anything else is directory,
+# slash, name. What is under test is which directory goes with which file.
 def readelf_linehdr():
     out = oracle(["--debug-dump=rawline"])
     recs, unit, mode = [], -1, None
+    dirs = {}
     for ln in out.splitlines():
         if re.match(r"\s+Offset:\s+\S+\s*$", ln):
             unit += 1
             mode = None
+            dirs = {}
             continue
         if "The Directory Table" in ln:
             mode = "dir"
@@ -589,6 +602,7 @@ def readelf_linehdr():
             continue
         nm = strip_readelf(p[-1])
         if mode == "dir":
+            dirs[p[0]] = nm
             recs.append("u%d dir [%s] %s" % (unit, p[0], nm))
         else:
             # clang emits DW_LNCT_MD5 and readelf puts the checksum in the
@@ -611,8 +625,10 @@ def readelf_linehdr():
                 h = f[1][2:]
                 md5 = "".join(reversed([h[i:i + 2]
                                         for i in range(0, len(h), 2)]))
-            recs.append("u%d file [%s] dir=%s md5=%s %s"
-                        % (unit, p[0], f[0], md5, nm))
+            d = dirs.get(f[0], "")
+            path = nm if (nm.startswith("/") or not d) else d + "/" + nm
+            recs.append("u%d file [%s] dir=%s md5=%s %s path=%s"
+                        % (unit, p[0], f[0], md5, nm, path))
     return recs
 
 def mine_linehdr():
@@ -639,13 +655,13 @@ def mine_linehdr():
                 mode = None
         elif mode == "file":
             m = re.match(r"\s+\[(\d+)\] dir=(\d+) "
-                         r"(?:md5=0x([0-9a-f]{32}) )?(.*)$", ln)
+                         r"(?:md5=0x([0-9a-f]{32}) )?(.*) path=(.*)$", ln)
             if not m:
                 mode = None
             elif ver >= 5 or m.group(1) != "0":
-                recs.append("u%d file [%s] dir=%s md5=%s %s"
+                recs.append("u%d file [%s] dir=%s md5=%s %s path=%s"
                             % (unit, m.group(1), m.group(2),
-                               m.group(3) or "-", m.group(4)))
+                               m.group(3) or "-", m.group(4), m.group(5)))
     return recs, rc
 
 def report(check, a, b, kind="set"):

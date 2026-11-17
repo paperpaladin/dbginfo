@@ -75,7 +75,7 @@ binary with debug info if one exists, then for each one extracts and compares:
 | every abbreviation declaration: offset, code, tag, children, (attribute, form, implicit value) | `--debug-dump=abbrev` | `--abbrev` |
 | (file, line, address) per line-table row | `--debug-dump=decodedline` | `--line` |
 | is_stmt per row | `--debug-dump=decodedline` | `--line` |
-| the directory and file tables per line unit: entry number, directory index, MD5, name | `--debug-dump=rawline` | `--line-headers` |
+| the directory and file tables per line unit: entry number, directory index, MD5, name, and the directory joined to the name | `--debug-dump=rawline` | `--line-headers` |
 
 2778 abbreviation declaration lines across the eleven binaries agree with
 binutils. The number is here because the commit that added the comparison
@@ -113,9 +113,26 @@ mutations were watched: printing our bytes in readelf's order and not reading
 gcc emits no MD5, so this column exists only where clang is installed, and
 the `SKIP` line for a machine without clang says so.
 
-What the comparison still does not cover is the join itself, directory text
-prepended to file name per row, which `decodedline` renders as a `CU:` header
-rather than per row.
+The join is compared too, directory text prepended to the file name, printed
+as a `path=` field per file entry. readelf's own entry numbers are what make
+that cheap: `rawline` prints the DWARF index of each directory, so a file
+entry's index can be looked up in readelf's table with no base arithmetic on
+that side at all, while ours has to apply the base. Which is exactly where the
+off-by-one fixed in the listing would have come back: indexing `dirs[]` with
+the raw value, one loop below the comment explaining why that is wrong, gives
+`FAIL g4 line_headers`, `g4opt`, `g3` and `wild`, the same four inputs the
+original bug failed. The fix not travelling is a shape worth more attention
+than the bug: `zipc` had a buffer sized exactly in one function and rounded up
+two functions away.
+
+The join rule itself is shared between the two sides and so is not under test:
+an absolute file name stands alone, index 0 in DWARF 2-4 means the CU's
+compilation directory and is not in the table, anything else is directory,
+slash, name. What is under test is which directory goes with which file. An
+independent join would need a reader that is not binutils; `decodedline` does
+print joined paths in its `CU:` headers, but which of the two forms it prints
+depends on a heuristic of its own, so comparing against it would be comparing
+renderings.
 
 Beside each of those seven comparisons is a floor asserting readelf found
 something to compare, because two empty lists are equal and the comparison

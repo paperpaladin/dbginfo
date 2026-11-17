@@ -210,7 +210,7 @@ Ranked, strongest first:
       checking both tools name the same DIE
       why: a CU-relative vs section-relative mix-up in `DW_FORM_ref4` would
       pass every test we have now.
-- [ ] Compare file *paths* (directory joined to file name), not just basenames
+- [x] Compare file *paths* (directory joined to file name), not just basenames
       why: readelf prints basenames in `decodedline`, so our directory-index
       handling is currently unverified, and DWARF 5 changed the indexing base.
       landed: the two tables themselves, against
@@ -241,9 +241,19 @@ Ranked, strongest first:
       no MD5, so the column exists only where clang is installed and the
       SKIP line says so. Two mutants watched red, our bytes in readelf's
       order and the attribute not read at all, both FAIL c5 line_headers.
-      remains: the join itself, directory text prepended to the file name per
-      row, which readelf renders as a `CU:` header in decodedline rather than
-      per row.
+      landed since: the join, printed as a path= field per file entry and
+      compared. readelf's rawline prints each directory's DWARF index, so its
+      side needs no base arithmetic and ours does, and that is where the
+      off-by-one fixed in the listing came back: indexing dirs[] with the raw
+      value, one loop below the comment saying why that is wrong, fails g4,
+      g4opt, g3 and wild, the same four inputs the original bug failed.
+      The join rule is shared between the two sides and is not itself under
+      test: absolute names stand alone, DWARF 2-4 index 0 means the CU's
+      compilation directory and is absent from the table, anything else is
+      directory, slash, name. An independent join needs a reader that is not
+      binutils; decodedline's CU: headers choose between two forms by a
+      heuristic, so comparing against them would compare renderings.
+      No new check lines: a wrong join fails line_headers.
 
 ### Milestone 1a - the harness, audited against four defects found elsewhere
 

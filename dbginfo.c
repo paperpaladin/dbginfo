@@ -1650,6 +1650,21 @@ static int dump_line_prog(Elf *e, Rd *r, uint64_t unit_off, int verbose)
 			       dirs[i] ? dirs[i] : "(none)");
 		printf("  files:\n");
 		for (size_t i = 0; i < nfiles; i++) {
+			const char *nm = files[i].name ? files[i].name : "(none)";
+			/* The join, directory text prepended to the file name. The
+			 * index in a file entry is a DWARF index, so it needs the
+			 * same base correction the directory listing above needed:
+			 * dirs[] is stored from 0 and numbered from dbase, and
+			 * indexing it with the raw value is the off-by-one that was
+			 * fixed in the listing one loop earlier and would have been
+			 * reintroduced here. In DWARF 2-4 index 0 means the CU's
+			 * compilation directory, which is not in this table, so
+			 * there is nothing to join and the name stands alone. */
+			const char *dir = NULL;
+			if (files[i].name && files[i].name[0] != '/' &&
+			    files[i].dir >= dbase &&
+			    files[i].dir - dbase < ndirs)
+				dir = dirs[files[i].dir - dbase];
 			printf("    [%zu] dir=%" PRIu64 " ", i, files[i].dir);
 			/* clang records a DW_LNCT_MD5 of every source file and
 			 * readelf prints it; we read past it and the comparison
@@ -1662,7 +1677,10 @@ static int dump_line_prog(Elf *e, Rd *r, uint64_t unit_off, int verbose)
 					printf("%02x", files[i].md5[b]);
 				putchar(' ');
 			}
-			printf("%s\n", files[i].name ? files[i].name : "(none)");
+			if (dir && *dir)
+				printf("%s path=%s/%s\n", nm, dir, nm);
+			else
+				printf("%s path=%s\n", nm, nm);
 		}
 	}
 
