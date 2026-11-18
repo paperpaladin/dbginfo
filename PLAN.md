@@ -217,10 +217,26 @@ Ranked, strongest first:
       test-asan runs the whole suite with section boundaries visible, and
       make secread is the gate, run by make test: without the copy it cannot
       pass. No new checks in t/run.sh, 143 core.
-- [ ] Compare `DW_AT_type` reference targets, by resolving each reference and
+- [x] Compare `DW_AT_type` reference targets, by resolving each reference and
       checking both tools name the same DIE
       why: a CU-relative vs section-relative mix-up in `DW_FORM_ref4` would
       pass every test we have now.
+      done: and the why was measured rather than assumed. Dropping the CU
+      base from DW_FORM_ref4 fails g5, g4, g5opt, g4opt, g3 and c5 on
+      type_targets and nothing else in the suite. tiny and cpp5 have one CU
+      each so cannot see it, and the Go binary uses DW_FORM_ref_addr for its
+      36262 type references.
+      What is compared is the DIE each reference names, by tag and name,
+      resolved through the offsets that tool printed itself, because
+      comparing the two printed offsets would ask whether the tools agree
+      about a number and not whether the number lands on the same DIE.
+      One rendering folded on readelf's side: it brackets a CU-relative
+      reference, <0x4d>, and prints a DW_FORM_ref8 bare, 0x75, which is what
+      -gdwarf64 uses. Without the fold the comparison said readelf had no
+      references at all in d64, which is how the difference was found: the
+      floor beside the comparison objecting on the first run.
+      143 -> 155 core checks, 43 -> 49 of them readelf comparisons, 80 -> 88
+      from the host.
 - [x] Compare file *paths* (directory joined to file name), not just basenames
       why: readelf prints basenames in `decodedline`, so our directory-index
       handling is currently unverified, and DWARF 5 changed the indexing base.

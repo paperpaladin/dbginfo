@@ -76,6 +76,7 @@ binary with debug info if one exists, then for each one extracts and compares:
 | (file, line, address) per line-table row | `--debug-dump=decodedline` | `--line` |
 | is_stmt per row | `--debug-dump=decodedline` | `--line` |
 | the directory and file tables per line unit: entry number, directory index, MD5, name, and the directory joined to the name | `--debug-dump=rawline` | `--line-headers` |
+| the DIE each `DW_AT_type` names, by tag and name, resolved through each tool's own offsets | `--debug-dump=info` | `--info` |
 
 2778 abbreviation declaration lines across the eleven binaries agree with
 binutils. The number is here because the commit that added the comparison
@@ -195,6 +196,7 @@ ok   g5 cu_names (2 CUs)
 ok   g5 die_names (42 named DIEs)
 ok   g5 line_rows (42 rows)
 ok   g5 line_stmt (40 rows)
+ok   g5 type_targets (36 DW_AT_type edges)
 ok   g4 info_exit
 ok   g4 line_exit
 ok   g4 cu_names (2 CUs)
@@ -262,25 +264,25 @@ ok   harness_report_fires (7 FAIL, exit 1, at least 7, 7 named)
 ok   harness_exit_checks_fire (11 FAIL, exit 1, at least 11, 11 named)
 ok   harness_oracle_fires (1 FAIL, exit 1, at least 1, 1 named)
 ok   directory argument errors cleanly
-ok   self_run_goes_red (against a mute tool: 91 passed, 79 failed, exit 1)
-ok   host total (4 host inputs, 80 checks)
-ok   agreement count (43 core, 28 host)
-ok   core total (143 checks from inputs built here)
+ok   self_run_goes_red (against a mute tool: 97 passed, 89 failed, exit 1)
+ok   host total (4 host inputs, 88 checks)
+ok   agreement count (49 core, 32 host)
+ok   core total (155 checks from inputs built here)
 
-plus 80 passed from inputs this machine happens to have: d64 cpp5 c5 wild
-of which 43 and 28 compare a fact against readelf; the rest read one
+plus 88 passed from inputs this machine happens to have: d64 cpp5 c5 wild
+of which 49 and 32 compare a fact against readelf; the rest read one
 tool alone, sweep for crashes, or check this file
-143 passed, 0 failed
+155 passed, 0 failed
 ```
 
-Two numbers, and which one is which matters more than either. 223 checks ran.
-143 of them come from inputs this file builds from source, and that is the
+Two numbers, and which one is which matters more than either. 243 checks ran.
+155 of them come from inputs this file builds from source, and that is the
 headline, because it is the figure a fresh clone reproduces on any machine
-with gcc. The other 80 come from four inputs that are host state: `-gdwarf64`
+with gcc. The other 88 come from four inputs that are host state: `-gdwarf64`
 needs gcc 11, `cpp5` needs g++, `c5` needs clang, and `wild` is whatever
 third-party binary with debug info the machine happens to ship. Each of the
 four prints a `SKIP` naming what went untested when it is absent, and the
-`plus` line is printed whether the host contributed 80 or 0.
+`plus` line is printed whether the host contributed 88 or 0.
 
 It used to be one number. On a machine with only gcc, the same suite printed
 `105 passed, 0 failed` against this machine's 169, measured by forcing the
@@ -290,37 +292,37 @@ arriving with the host, which is what `classv` and `zstdf` were each found
 doing.
 
 Re-measured on a fresh clone with the four conditions forced false, after the
-figures moved: `143 passed, 0 failed`, the same headline as here, with
+figures moved: `155 passed, 0 failed`, the same headline as here, with
 `host total (0 host inputs, 0 checks)`, a `plus` line reading 0, and four
 `SKIP` lines naming 64-bit DWARF, templates and `DW_AT_specification`,
 `DW_FORM_strx`/`addrx` with the `str_offsets_base` prescan, and the
-third-party producer. A clone with all four present prints the 143 and 80 in
+third-party producer. A clone with all four present prints the 155 and 88 in
 the transcript above. `core total` gates the two counters against each other against a
 literal written beside them in `t/run.sh`: deleting the line that routes a
-host input's passes into the host counter gives `FAIL core total: counted 218,
-expected 143`.
+host input's passes into the host counter gives `FAIL core total: counted 238,
+expected 155`.
 
 `host total` is the other side of that gate, and it was missing. Nothing read
 the host counter except the line that prints it, so `core total`, which
 watches the core counter, could not see host checks being counted in neither
 column. Deleting the increment that routes them left `118 passed, 0 failed`
 with 64 checks accounted for nowhere and the `plus` line quietly reading 4.
-The gate counts checks rather than passes, 20 per input, so an ordinary
+The gate counts checks rather than passes, 22 per input, so an ordinary
 disagreement with readelf does not fail it a second time; the same mutation
 now gives `FAIL host total: 4 host inputs accounted for 4 checks, expected
-80`. On a clone with no g++, no clang, no gcc 11 and no third-party binary it
+88`. On a clone with no g++, no clang, no gcc 11 and no third-party binary it
 expects 0 of them and says so.
 
-A third number says what the headline is not. Of the 143 core checks, 43 put
-a fact dbginfo printed beside the same fact from readelf: seven comparisons on
+A third number says what the headline is not. Of the 155 core checks, 49 put
+a fact dbginfo printed beside the same fact from readelf: eight comparisons on
 each of the six fixtures built here, plus the one `abbrevsyn` can make. The
-other 100 read readelf alone (the seven floors and `oracle_clean`), or dbginfo
+other 106 read readelf alone (the eight floors and `oracle_clean`), or dbginfo
 alone (its four exit statuses and the three sweeps), or both without comparing
 a fact (the shrink-accept classification, which asks readelf whether it
-objects to the same mutant), or neither
+objects to the same mutant, and the nested-base pair), or neither
 (`check_count`, the two totals, and this file running itself against a mute
 tool). Every one of them can fail and several have, but none of them is an
-agreement with readelf, and `143 passed` should not be read as 143 of those.
+agreement with readelf, and `155 passed` should not be read as 155 of those.
 `sqlr` is where this question comes from: 52 of its 194 "agreements with
 SQLite" turned out never to invoke the program under test at all.
 
@@ -351,12 +353,33 @@ total fall by 14. With the six named, the same mutation gives `FAIL
 harness_floors_fire: no FAIL from die_names_nonempty line_rows_nonempty
 line_stmt_nonempty`.
 
-Each per-binary block is also counted against a literal, 19 checks for a real
+Each per-binary block is also counted against a literal, 21 checks for a real
 binary and 4 for the abbrev-only fixture, with the number of those that are
 readelf comparisons printed beside it. The guard that was there before only
 noticed a comparator run that produced *nothing*, so one that quietly stopped
 emitting four of its checks moved the totals and nothing compared the
 totals to anything.
+
+`DW_AT_type` was printed and unchecked, and the gap was the one the plan
+named: `DW_FORM_ref4` is CU-relative and `DW_FORM_ref_addr` is
+section-relative, so in the first CU of a file the two readings are the same
+number. Dropping the CU base from `ref4` altogether now fails `g5`, `g4`,
+`g5opt`, `g4opt`, `g3` and `c5` on `type_targets` and nothing else: not
+`die_names`, not `cu_names`, not one other check in the suite, which is what
+"would pass every test we have now" meant in practice. `tiny` and `cpp5` have
+one CU each and so cannot see it, and the Go binary uses `DW_FORM_ref_addr`
+for its 36262 type references and cannot either.
+
+What is compared is the DIE each reference names, by tag and name, resolved
+through the offsets that tool itself printed. Comparing the printed offsets
+would ask whether the two tools agree about a number rather than whether the
+number lands on the same DIE.
+
+One rendering is folded, on readelf's side: it brackets a CU-relative
+reference, `<0x4d>`, and prints a `DW_FORM_ref8` bare, `0x75`, which is the
+form `-gdwarf64` uses for the same thing. Without the fold the comparison
+reported that readelf had no references at all in `d64`, which is how the
+difference was found: a floor beside a comparison, objecting on the first run.
 
 Nothing here is checked against itself. That was audited rather than assumed,
 after `derx` found three stdin assertions comparing `derx` with `derx` and
@@ -432,7 +455,7 @@ unit plus one, two and three bytes, read out of the section itself, and the
 same revert gives `FAIL shrink accepts: 9 of the 225 accepted mutants dropped
 something readelf objects to, with nothing in our output naming it`.
 
-The block above shows 76 of the 223 `ok` lines the suite prints, and only its
+The block above shows 77 of the 243 `ok` lines the suite prints, and only its
 total line and the lines it does show are current. The 20 missing from it
 first were the `subprogram_pcs` and `subprogram_pcs_nonempty` pairs, one of
 each per fixture; the 33 after that were the `abbrev_exit`, `abbrev` and
@@ -442,12 +465,12 @@ four floors; then 11 for `check_count` per binary; the last 30 are
 `line_headers`, `line_headers_nonempty` and `line_headers_exit`, one of each
 per fixture. Said here instead of quietly regenerated, because the gap is the
 useful fact: a transcript is evidence only for as long as someone re-pastes
-it, and ten fixtures times twenty checks, plus five for `abbrevsyn`, plus four for the two nested-base fixtures, plus six
-robustness checks, plus four harness self-checks, plus the self-run against a
+it, and ten fixtures times twenty-two checks, plus five for `abbrevsyn`, plus
+four for the two nested-base fixtures, plus six robustness checks, plus four harness self-checks, plus the self-run against a
 mute tool, plus the two totals and the agreement count, is the arithmetic a
 reader should be able to do.
 
-`make test-asan` reruns all 223 under `-fsanitize=address,undefined` (also
+`make test-asan` reruns all 243 under `-fsanitize=address,undefined` (also
 clean), with `-DDBGINFO_SECTION_COPY` so that every section boundary in that
 run is an allocation boundary. `ASAN_OPTIONS=exitcode=42` is load-bearing there: ASan's default exit
 status on a report is 1, also our own "malformed input" status, so
@@ -468,7 +491,7 @@ the probe's own `printf` - and exit 0. With one `realloc` down to `len` after
 the read loop the same read is a `heap-buffer-overflow`, `READ of size 1`,
 `0 bytes after 16928-byte region`, exit 42.
 
-`make overread` is that probe as a gate, counted separately from the 223
+`make overread` is that probe as a gate, counted separately from the 243
 because it is a claim about the sanitizer rather than about DWARF. It is run
 by `make test`. Deleting the `realloc` turns it red and leaves the oracle
 suite reporting its full total, which is the point: nothing else in
@@ -487,7 +510,7 @@ every section length comes out of the file.
 exactly its own size after the section names are resolved, and the same plant
 is then `heap-buffer-overflow`, `READ of size 1`, `0 bytes after 35611-byte
 region`. Output is byte-identical both ways. `dbginfo-asan` is built with the
-flag, so `make test-asan` runs all 223 checks with section boundaries the
+flag, so `make test-asan` runs all 243 checks with section boundaries the
 sanitizer can see, and `make secread` is the gate, run by `make test`: it
 compiles the plant with the copy and fails unless the report arrives. Without
 the copy that gate cannot pass, which is the measurement rather than a
@@ -505,8 +528,8 @@ The `wild` row depends on what the machine happens to have installed. Here it
 is a Go binary (`/usr/bin/host-spawn`, 80 CUs, 41409 named DIEs, 122180 line
 rows), decompressed with `objcopy --decompress-debug-sections` first because its
 debug sections are `SHF_COMPRESSED`. It is the strongest oracle here and the
-least reproducible, which is why its 20 checks are in the host counter rather
-than the headline. Each fixture contributes 20 checks.
+least reproducible, which is why its 22 checks are in the host counter rather
+than the headline. Each fixture contributes 22 checks.
 
 One fixture is not compiled from C at all. `abbrevsyn` is a hand-assembled
 `.debug_abbrev` section with nothing else in the file, and it exists because
