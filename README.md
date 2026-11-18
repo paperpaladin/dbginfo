@@ -135,13 +135,13 @@ print joined paths in its `CU:` headers, but which of the two forms it prints
 depends on a heuristic of its own, so comparing against it would be comparing
 renderings.
 
-Beside each of those seven comparisons is a floor asserting readelf found
+Beside each of those eight comparisons is a floor asserting readelf found
 something to compare, because two empty lists are equal and the comparison
 cannot tell "readelf said the same thing" from "readelf said nothing". Only
 abbrev and subprogram_pcs had one. Measured on a binary compiled without
 `-g`, where `readelf --debug-dump=info` exits 0 and prints almost nothing:
 six of the eleven checks passed, agreeing about nothing, and the two existing
-floors were the only objection. There are seven floors now.
+floors were the only objection. There are eight floors now.
 
 Separately, `oracle_clean` reads readelf's exit status and its stderr, which
 were both discarded. A wrapper that calls the real readelf, prints its
