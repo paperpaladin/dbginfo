@@ -450,6 +450,23 @@ Ranked, strongest first:
       then died. Both are read now, and both halves watched red with a
       wrapper that passes the output through and exits 1. No new checks.
 
+- [x] Compare the shape of the DIE tree, not only the DIEs that have a name
+      why: `die_names` compares a multiset of (tag, name) pairs, which is one
+      level below the structure that gives a DIE its meaning. A multiset has
+      no parents in it, so a formal parameter hanging off the wrong
+      subprogram, or a member outside its struct, is the same multiset.
+      done: measured first. Printing every DIE at depth 1, so the whole tree
+      is one list of siblings, left the suite at 155 passed, 0 failed; nothing
+      read the depth column. `die_shape` compares the ordered list of
+      (depth, tag) from both tools, which for a pre-order walk determines the
+      tree rather than summarising it, and the same plant now fails all ten
+      inputs. It also reaches the DIEs with no name, 19103 of the Go binary's
+      60512: dropping every DW_TAG_lexical_block fails die_shape on nine
+      inputs, where before it failed only `wild subprogram_pcs`. readelf's
+      null DIEs (`Abbrev Number: 0`, no tag) are skipped on both sides,
+      carrying nothing the depth sequence does not. 155 -> 167 core checks,
+      49 -> 55 of them readelf comparisons, 88 -> 96 from the host.
+
 ### Milestone 2 - constructs we currently decline
 
 - [ ] Disassemble DWARF expressions in `DW_AT_location` / `DW_AT_frame_base`

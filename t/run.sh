@@ -4,6 +4,7 @@
 #
 # Checks per test binary:
 #   cu_names   - the DW_AT_name of every compilation unit
+#   die_shape  - the ordered list of (depth, DW_TAG_*) over the whole DIE tree
 #   die_names  - the multiset of (DW_TAG_*, DW_AT_name) over the whole DIE tree
 #   line_rows  - the multiset of (file, line, address) from the line program
 #   line_stmt  - the is_stmt flag per row (end_sequence rows excluded, see below)
@@ -45,7 +46,7 @@ host_now=0        # set while a host-dependent input is being checked
 # mute tool, plus the host and agreement totals, plus this check itself. If a host input's passes ever leak
 # into the core counter, or a check is added to a core fixture without the
 # arithmetic being redone, this goes red.
-core_expected=155
+core_expected=167
 ok()   { if [ "$host_now" -eq 1 ]; then hpass=$((hpass+1)); else pass=$((pass+1)); fi
          printf 'ok   %s\n' "$*"; }
 bad()  { fail=$((fail+1))
@@ -337,14 +338,32 @@ TAG_ALIAS = {
     "DW_TAG_template_value_param": "DW_TAG_template_value_parameter",
 }
 
+# The DIE tree, as the ordered list of (depth, tag) both tools print. A
+# pre-order walk plus a depth per node determines the tree exactly, so this is
+# the shape and not a summary of it.
+#
+# die_names below compares a MULTISET of (tag, name) over the DIEs that have a
+# name, which is one level below the structure that gives a DIE its meaning: a
+# DW_TAG_formal_parameter belongs to a subprogram and a DW_TAG_member belongs
+# to a struct, and the multiset is identical whether or not they do. Measured,
+# not reasoned about: printing every DIE at depth 1, so that the whole tree is
+# flattened into one list of siblings, left the suite at 155 passed, 0 failed.
+# Nothing read the depth column. The same plant also hid an unnamed DIE being
+# dropped, which type_targets catches only for the unnamed DIEs some
+# DW_AT_type points at; a DW_TAG_lexical_block is pointed at by nothing.
+#
+# readelf writes the null DIE that closes each level as "Abbrev Number: 0"
+# with no tag, and we do not print it at all. It carries no information the
+# depth sequence does not, so the regex below skips it on both sides.
 def readelf_info():
     out = oracle(["--debug-dump=info"])
-    dies, cus = [], []
+    dies, cus, shape = [], [], []
     tag = None
     for ln in out.splitlines():
-        m = re.match(r"\s*<\d+><[0-9a-f]+>:\s+Abbrev Number:\s+\d+\s+\((\S+)\)", ln)
+        m = re.match(r"\s*<(\d+)><[0-9a-f]+>:\s+Abbrev Number:\s+\d+\s+\((\S+)\)", ln)
         if m:
-            tag = TAG_ALIAS.get(m.group(1), m.group(1))
+            tag = TAG_ALIAS.get(m.group(2), m.group(2))
+            shape.append("%s %s" % (m.group(1), tag))
             continue
         m = re.match(r"\s*<[0-9a-f]+>\s+(DW_AT_\w+)\s*:\s*(.*)$", ln)
         if m and m.group(1) == "DW_AT_name" and tag:
@@ -356,17 +375,18 @@ def readelf_info():
             dies.append((tag, v))
             if tag == "DW_TAG_compile_unit":
                 cus.append(v)
-    return cus, dies
+    return cus, dies, shape
 
 # ---- our own --info
 def mine_info():
     out, rc = run([dd, "--info", elf])
-    dies, cus = [], []
+    dies, cus, shape = [], [], []
     tag = None
     for ln in out.splitlines():
-        m = re.match(r"<\d+><0x[0-9a-f]+> (\S+)", ln)
+        m = re.match(r"<(\d+)><0x[0-9a-f]+> (\S+)", ln)
         if m:
-            tag = m.group(1)
+            tag = m.group(2)
+            shape.append("%s %s" % (m.group(1), tag))
             continue
         m = re.match(r"\s+(DW_AT_\w+) = (.*)$", ln)
         if m and m.group(1) == "DW_AT_name" and tag:
@@ -376,7 +396,7 @@ def mine_info():
             dies.append((tag, v))
             if tag == "DW_TAG_compile_unit":
                 cus.append(v)
-    return cus, dies, rc
+    return cus, dies, shape, rc
 
 # ---- subprogram address ranges, from both tools
 #
@@ -751,8 +771,8 @@ def report(check, a, b, kind="set"):
 rabbrev = readelf_abbrev()
 mabbrev, marc = mine_abbrev()
 if not only_abbrev:
-    rcus, rdies = readelf_info()
-    mcus, mdies, mrc = mine_info()
+    rcus, rdies, rshape = readelf_info()
+    mcus, mdies, mshape, mrc = mine_info()
     rrows, rstmt = readelf_lines()
     mrows, mstmt, mlrc = mine_lines()
     rhdr = readelf_linehdr()
@@ -822,6 +842,8 @@ else:
     print("ok   %s line_headers_exit" % name)
 bad += report("cu_names", rcus, mcus, "CUs")
 bad += floor("cu_names_nonempty", rcus, "compilation units")
+bad += report("die_shape", rshape, mshape, "DIEs in tree order")
+bad += floor("die_shape_nonempty", rshape, "DIEs")
 bad += report("die_names", sorted(rdies), sorted(mdies), "named DIEs")
 bad += floor("die_names_nonempty", rdies, "named DIEs")
 bad += report("subprogram_pcs", rsubs, msubs, "subprograms")
@@ -908,7 +930,7 @@ for b in $bins $abbrev_only $hostbins $wild; do
 	# that produced NOTHING, so a cmp.py that stopped emitting four of its
 	# checks for one binary was invisible: the totals moved and nothing
 	# compared them to anything. The expected count is a literal here.
-	want=21
+	want=23
 	[ -n "$mode" ] && want=4
 	if [ "$((nok + nbad))" -eq "$want" ]; then
 		ok "$b check_count ($want, $ncmp of them against readelf)"
@@ -1315,11 +1337,11 @@ selfcheck() {   # selfcheck NAME MIN_FAILS REQUIRED_NAMES CMD...
 		   "$(echo $need | wc -w) named)"
 	fi
 }
-# The eight floors and the eight comparisons they sit beside, by name.
-FLOORS="abbrev_nonempty cu_names_nonempty die_names_nonempty \
-subprogram_pcs_nonempty line_rows_nonempty line_stmt_nonempty \
-line_headers_nonempty type_targets_nonempty"
-CMPS="abbrev cu_names die_names subprogram_pcs line_rows line_stmt \
+# The nine floors and the nine comparisons they sit beside, by name.
+FLOORS="abbrev_nonempty cu_names_nonempty die_shape_nonempty \
+die_names_nonempty subprogram_pcs_nonempty line_rows_nonempty \
+line_stmt_nonempty line_headers_nonempty type_targets_nonempty"
+CMPS="abbrev cu_names die_shape die_names subprogram_pcs line_rows line_stmt \
 line_headers type_targets"
 selfvictim="$work/g5"
 [ -f "$selfvictim" ] || selfvictim="$work/tiny"
@@ -1327,9 +1349,9 @@ selfvictim="$work/g5"
 # The floors, against a binary compiled with no debug information at all.
 # readelf exits 0 on it and prints almost nothing, so every comparison agrees
 # about an empty set: six of the eleven checks passed before the floors
-# existed. All eight floors plus the three exit checks must object.
+# existed. All nine floors plus the three exit checks must object.
 if [ -f "$work/nodebug" ]; then
-	selfcheck harness_floors_fire 8 "$FLOORS" \
+	selfcheck harness_floors_fire 9 "$FLOORS" \
 		python3 "$work/cmp.py" "$work/nodebug" selftest-nodebug "$DD"
 else
 	bad "harness_floors_fire: no nodebug fixture to run it against"
@@ -1339,7 +1361,7 @@ fi
 # readelf has plenty to say about g5, so all six comparisons must disagree.
 printf '#!/bin/sh\nexit 0\n' > "$work/mute"
 chmod +x "$work/mute"
-selfcheck harness_report_fires 8 "$CMPS" \
+selfcheck harness_report_fires 9 "$CMPS" \
 	python3 "$work/cmp.py" "$selfvictim" selftest-mute "$work/mute"
 
 # The three exit-status checks, against a stand-in that prints nothing and
@@ -1349,7 +1371,7 @@ selfcheck harness_report_fires 8 "$CMPS" \
 # disagree and all three exit checks must object: nine.
 printf '#!/bin/sh\nexit 1\n' > "$work/dead"
 chmod +x "$work/dead"
-selfcheck harness_exit_checks_fire 12 \
+selfcheck harness_exit_checks_fire 13 \
 	"abbrev_exit info_exit line_exit line_headers_exit $CMPS" \
 	python3 "$work/cmp.py" "$selfvictim" selftest-dead "$work/dead"
 
@@ -1410,37 +1432,37 @@ fi
 # The host counter had nothing reading it but the line that prints it, so the
 # arithmetic on that side of the split was ungated: `core total` watches `pass`
 # and would not notice host checks being counted nowhere at all. Each input
-# accounts for 20 checks, the comparator's 19 plus the `check_count` line
+# accounts for 24 checks, the comparator's 23 plus the `check_count` line
 # beside them, so the gate is on checks rather than on passes and an ordinary
 # disagreement with readelf does not fail it a second time. A clone with no
 # host inputs expects 0 of them, which is the case this has to stay quiet for.
 nhost=0
 for b in $host_list; do nhost=$((nhost+1)); done
-if [ "$((hpass + hfail))" -eq "$((nhost * 22))" ]; then
-	ok "host total ($nhost host inputs, $((nhost * 22)) checks)"
+if [ "$((hpass + hfail))" -eq "$((nhost * 24))" ]; then
+	ok "host total ($nhost host inputs, $((nhost * 24)) checks)"
 else
 	bad "host total: $nhost host inputs accounted for $((hpass + hfail))" \
-	    "checks, expected $((nhost * 22))"
+	    "checks, expected $((nhost * 24))"
 fi
 
 # What the headline is not. sqlr found 52 of its 194 "agreements with SQLite"
 # never invoked the program under test at all: they were preconditions on the
 # oracle, counted as agreements. The answer here is worth printing rather than
-# leaving to be assumed. 49 of the core checks put a fact we printed beside the
-# same fact from readelf: eight comparisons on each of the six fixtures built
-# here, plus the one abbrevsyn can make. The other 106 read readelf alone (the
-# eight floors and oracle_clean), or dbginfo alone (its four exit statuses and
+# leaving to be assumed. 55 of the core checks put a fact we printed beside the
+# same fact from readelf: nine comparisons on each of the six fixtures built
+# here, plus the one abbrevsyn can make. The other 112 read readelf alone (the
+# nine floors and oracle_clean), or dbginfo alone (its four exit statuses and
 # the sweeps), or neither (check_count, the two totals, the nested-base pair,
 # and this file checking itself). All of them can fail and several have; none of them is an agreement
 # with readelf.
 #
-# The host side is 7 per input rather than a literal, because all four host
+# The host side is 9 per input rather than a literal, because all four host
 # inputs are real binaries and a clone has none of them.
-if [ "$agree" -eq 49 ] && [ "$hagree" -eq "$((nhost * 8))" ]; then
+if [ "$agree" -eq 55 ] && [ "$hagree" -eq "$((nhost * 9))" ]; then
 	ok "agreement count ($agree core, $hagree host)"
 else
 	bad "agreement count: $agree core and $hagree host checks compared a" \
-	    "fact against readelf, expected 49 and $((nhost * 8))"
+	    "fact against readelf, expected 55 and $((nhost * 9))"
 fi
 
 # Gate the two counters against each other. The literal above is the number

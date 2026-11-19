@@ -193,6 +193,7 @@ cc -std=c11 -O2 -g -Wall -Wextra -Wshadow -Wpedantic -o dbginfo dbginfo.c
 ok   g5 info_exit
 ok   g5 line_exit
 ok   g5 cu_names (2 CUs)
+ok   g5 die_shape (54 DIEs in tree order)
 ok   g5 die_names (42 named DIEs)
 ok   g5 line_rows (42 rows)
 ok   g5 line_stmt (40 rows)
@@ -200,54 +201,63 @@ ok   g5 type_targets (36 DW_AT_type edges)
 ok   g4 info_exit
 ok   g4 line_exit
 ok   g4 cu_names (2 CUs)
+ok   g4 die_shape (54 DIEs in tree order)
 ok   g4 die_names (42 named DIEs)
 ok   g4 line_rows (42 rows)
 ok   g4 line_stmt (40 rows)
 ok   g5opt info_exit
 ok   g5opt line_exit
 ok   g5opt cu_names (2 CUs)
+ok   g5opt die_shape (59 DIEs in tree order)
 ok   g5opt die_names (42 named DIEs)
 ok   g5opt line_rows (40 rows)
 ok   g5opt line_stmt (38 rows)
 ok   g4opt info_exit
 ok   g4opt line_exit
 ok   g4opt cu_names (2 CUs)
+ok   g4opt die_shape (59 DIEs in tree order)
 ok   g4opt die_names (42 named DIEs)
 ok   g4opt line_rows (40 rows)
 ok   g4opt line_stmt (38 rows)
 ok   g3 info_exit
 ok   g3 line_exit
 ok   g3 cu_names (2 CUs)
+ok   g3 die_shape (54 DIEs in tree order)
 ok   g3 die_names (42 named DIEs)
 ok   g3 line_rows (42 rows)
 ok   g3 line_stmt (40 rows)
 ok   tiny info_exit
 ok   tiny line_exit
 ok   tiny cu_names (1 CUs)
+ok   tiny die_shape (3 DIEs in tree order)
 ok   tiny die_names (3 named DIEs)
 ok   tiny line_rows (4 rows)
 ok   tiny line_stmt (3 rows)
 ok   d64 info_exit
 ok   d64 line_exit
 ok   d64 cu_names (2 CUs)
+ok   d64 die_shape (54 DIEs in tree order)
 ok   d64 die_names (42 named DIEs)
 ok   d64 line_rows (42 rows)
 ok   d64 line_stmt (40 rows)
 ok   cpp5 info_exit
 ok   cpp5 line_exit
 ok   cpp5 cu_names (1 CUs)
+ok   cpp5 die_shape (3208 DIEs in tree order)
 ok   cpp5 die_names (1213 named DIEs)
 ok   cpp5 line_rows (354 rows)
 ok   cpp5 line_stmt (301 rows)
 ok   c5 info_exit
 ok   c5 line_exit
 ok   c5 cu_names (2 CUs)
+ok   c5 die_shape (52 DIEs in tree order)
 ok   c5 die_names (40 named DIEs)
 ok   c5 line_rows (41 rows)
 ok   c5 line_stmt (39 rows)
 ok   wild info_exit
 ok   wild line_exit
 ok   wild cu_names (80 CUs)
+ok   wild die_shape (60512 DIEs in tree order)
 ok   wild die_names (41409 named DIEs)
 ok   wild line_rows (122180 rows)
 ok   wild line_stmt (119084 rows)
@@ -259,30 +269,30 @@ ok   shrink accepts classified (216 accepted, readelf objects to 143 of them, ea
 ok   non-ELF and missing-debug-info inputs all refuse, exit 1 (6 inputs)
 ok   basesyn oracle (readelf warns about the duplicate base and resolves 3 indexed names)
 ok   basesyn names (beta beta beta , both tools exit 0)
-ok   harness_floors_fire (11 FAIL, exit 1, at least 7, 7 named)
-ok   harness_report_fires (7 FAIL, exit 1, at least 7, 7 named)
-ok   harness_exit_checks_fire (11 FAIL, exit 1, at least 11, 11 named)
+ok   harness_floors_fire (13 FAIL, exit 1, at least 9, 9 named)
+ok   harness_report_fires (9 FAIL, exit 1, at least 9, 9 named)
+ok   harness_exit_checks_fire (13 FAIL, exit 1, at least 13, 13 named)
 ok   harness_oracle_fires (1 FAIL, exit 1, at least 1, 1 named)
 ok   directory argument errors cleanly
-ok   self_run_goes_red (against a mute tool: 97 passed, 89 failed, exit 1)
-ok   host total (4 host inputs, 88 checks)
-ok   agreement count (49 core, 32 host)
-ok   core total (155 checks from inputs built here)
+ok   self_run_goes_red (against a mute tool: 103 passed, 99 failed, exit 1)
+ok   host total (4 host inputs, 96 checks)
+ok   agreement count (55 core, 36 host)
+ok   core total (167 checks from inputs built here)
 
-plus 88 passed from inputs this machine happens to have: d64 cpp5 c5 wild
-of which 49 and 32 compare a fact against readelf; the rest read one
+plus 96 passed from inputs this machine happens to have: d64 cpp5 c5 wild
+of which 55 and 36 compare a fact against readelf; the rest read one
 tool alone, sweep for crashes, or check this file
-155 passed, 0 failed
+167 passed, 0 failed
 ```
 
-Two numbers, and which one is which matters more than either. 243 checks ran.
-155 of them come from inputs this file builds from source, and that is the
+Two numbers, and which one is which matters more than either. 263 checks ran.
+167 of them come from inputs this file builds from source, and that is the
 headline, because it is the figure a fresh clone reproduces on any machine
-with gcc. The other 88 come from four inputs that are host state: `-gdwarf64`
+with gcc. The other 96 come from four inputs that are host state: `-gdwarf64`
 needs gcc 11, `cpp5` needs g++, `c5` needs clang, and `wild` is whatever
 third-party binary with debug info the machine happens to ship. Each of the
 four prints a `SKIP` naming what went untested when it is absent, and the
-`plus` line is printed whether the host contributed 88 or 0.
+`plus` line is printed whether the host contributed 96 or 0.
 
 It used to be one number. On a machine with only gcc, the same suite printed
 `105 passed, 0 failed` against this machine's 169, measured by forcing the
@@ -292,37 +302,37 @@ arriving with the host, which is what `classv` and `zstdf` were each found
 doing.
 
 Re-measured on a fresh clone with the four conditions forced false, after the
-figures moved: `155 passed, 0 failed`, the same headline as here, with
+figures moved: `167 passed, 0 failed`, the same headline as here, with
 `host total (0 host inputs, 0 checks)`, a `plus` line reading 0, and four
 `SKIP` lines naming 64-bit DWARF, templates and `DW_AT_specification`,
 `DW_FORM_strx`/`addrx` with the `str_offsets_base` prescan, and the
-third-party producer. A clone with all four present prints the 155 and 88 in
+third-party producer. A clone with all four present prints the 167 and 96 in
 the transcript above. `core total` gates the two counters against each other against a
 literal written beside them in `t/run.sh`: deleting the line that routes a
 host input's passes into the host counter gives `FAIL core total: counted 238,
-expected 155`.
+expected 155`, measured when those were the figures.
 
 `host total` is the other side of that gate, and it was missing. Nothing read
 the host counter except the line that prints it, so `core total`, which
 watches the core counter, could not see host checks being counted in neither
 column. Deleting the increment that routes them left `118 passed, 0 failed`
 with 64 checks accounted for nowhere and the `plus` line quietly reading 4.
-The gate counts checks rather than passes, 22 per input, so an ordinary
+The gate counts checks rather than passes, 24 per input, so an ordinary
 disagreement with readelf does not fail it a second time; the same mutation
 now gives `FAIL host total: 4 host inputs accounted for 4 checks, expected
-88`. On a clone with no g++, no clang, no gcc 11 and no third-party binary it
+88`, measured when the host contributed 88. On a clone with no g++, no clang, no gcc 11 and no third-party binary it
 expects 0 of them and says so.
 
-A third number says what the headline is not. Of the 155 core checks, 49 put
-a fact dbginfo printed beside the same fact from readelf: eight comparisons on
+A third number says what the headline is not. Of the 167 core checks, 55 put
+a fact dbginfo printed beside the same fact from readelf: nine comparisons on
 each of the six fixtures built here, plus the one `abbrevsyn` can make. The
-other 106 read readelf alone (the eight floors and `oracle_clean`), or dbginfo
+other 112 read readelf alone (the nine floors and `oracle_clean`), or dbginfo
 alone (its four exit statuses and the three sweeps), or both without comparing
 a fact (the shrink-accept classification, which asks readelf whether it
 objects to the same mutant, and the nested-base pair), or neither
 (`check_count`, the two totals, and this file running itself against a mute
 tool). Every one of them can fail and several have, but none of them is an
-agreement with readelf, and `155 passed` should not be read as 155 of those.
+agreement with readelf, and `167 passed` should not be read as 167 of those.
 `sqlr` is where this question comes from: 52 of its 194 "agreements with
 SQLite" turned out never to invoke the program under test at all.
 
@@ -353,7 +363,7 @@ total fall by 14. With the six named, the same mutation gives `FAIL
 harness_floors_fire: no FAIL from die_names_nonempty line_rows_nonempty
 line_stmt_nonempty`.
 
-Each per-binary block is also counted against a literal, 21 checks for a real
+Each per-binary block is also counted against a literal, 23 checks for a real
 binary and 4 for the abbrev-only fixture, with the number of those that are
 readelf comparisons printed beside it. The guard that was there before only
 noticed a comparator run that produced *nothing*, so one that quietly stopped
@@ -380,6 +390,26 @@ reference, `<0x4d>`, and prints a `DW_FORM_ref8` bare, `0x75`, which is the
 form `-gdwarf64` uses for the same thing. Without the fold the comparison
 reported that readelf had no references at all in `d64`, which is how the
 difference was found: a floor beside a comparison, objecting on the first run.
+
+The DIE tree's shape was the second thing printed and unchecked, and it was a
+rule applied one level below where it belongs. `die_names` compares a multiset
+of (tag, name) pairs over the DIEs that have a name, and a multiset has no
+parents in it: a `DW_TAG_formal_parameter` belongs to a subprogram and a
+`DW_TAG_member` belongs to a struct, and the multiset is the same whether or
+not they do. Printing every DIE at depth 1, flattening the whole tree into one
+list of siblings, left the suite at `155 passed, 0 failed`. Nothing read the
+depth column at all.
+
+`die_shape` compares the ordered list of (depth, tag) that both tools print,
+which for a pre-order walk determines the tree exactly rather than summarising
+it. The flattening mutation now fails it on all ten inputs. It also covers the
+DIEs with no name, which were 19103 of the Go binary's 60512 and previously
+reachable only where some `DW_AT_type` happened to point at one: dropping
+every `DW_TAG_lexical_block` fails `die_shape` on nine inputs and
+`subprogram_pcs` on only the one where a dropped block changes a subprogram's
+attribute list. readelf writes the null DIE closing each level as
+`Abbrev Number: 0` with no tag and we do not print it at all; it says nothing
+the depth sequence does not, so both sides skip it.
 
 Nothing here is checked against itself. That was audited rather than assumed,
 after `derx` found three stdin assertions comparing `derx` with `derx` and
