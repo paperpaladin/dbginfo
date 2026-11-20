@@ -467,6 +467,27 @@ Ranked, strongest first:
       carrying nothing the depth sequence does not. 155 -> 167 core checks,
       49 -> 55 of them readelf comparisons, 88 -> 96 from the host.
 
+- [x] Require the fixtures to contain the constructs they were written for
+      why: three gates count the fixtures and nothing pins their content. The
+      comparisons against readelf agree whatever is in a fixture, so a
+      construct leaving `main.c` takes its coverage with it and moves no
+      number. zstdf had four Huffman depths covered 667 times over by data
+      that was not in the repository, and nothing could notice.
+      done: measured. Cutting `main.c` down from an enum, a union, a typedef,
+      an array, a 64-bit constant, a nested lexical block and a static inline
+      function to a struct and one call left the suite at 167 passed, 0
+      failed. `required constructs` names 17 tags and 14 forms in t/run.sh,
+      each of which must appear in readelf's dump of some fixture this file
+      compiles; the reduced main.c gives "8 of 31 are in no fixture built
+      here" and names them. Both sides come off readelf, never off dbginfo,
+      and the host inputs do not count towards it: coverage that arrives with
+      clang or with the machine's Go binary is the same defect one step on.
+      The denominator counts the list's entries rather than the names that
+      matched, and a repeat in the list is its own failure, after jrnl's
+      duplicated requirement was satisfied twice and read as one more check:
+      a second DW_TAG_member gives "the list names 32 entries and only 31
+      distinct ones". 167 -> 168 core checks.
+
 ### Milestone 2 - constructs we currently decline
 
 - [ ] Disassemble DWARF expressions in `DW_AT_location` / `DW_AT_frame_base`

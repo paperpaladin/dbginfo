@@ -46,7 +46,7 @@ host_now=0        # set while a host-dependent input is being checked
 # mute tool, plus the host and agreement totals, plus this check itself. If a host input's passes ever leak
 # into the core counter, or a check is added to a core fixture without the
 # arithmetic being redone, this goes red.
-core_expected=167
+core_expected=168
 ok()   { if [ "$host_now" -eq 1 ]; then hpass=$((hpass+1)); else pass=$((pass+1)); fi
          printf 'ok   %s\n' "$*"; }
 bad()  { fail=$((fail+1))
@@ -797,6 +797,24 @@ def floor(check, got, what):
     print("ok   %s %s (%d)" % (name, check, len(got)))
     return 0
 
+# What readelf says this fixture CONTAINS, as distinct from what the two tools
+# agree about. Every tag in the DIE tree and every form in the abbrev tables,
+# emitted for the shell to collect across the fixtures built here and check
+# against a list written down there. Taken off the oracle's output, never off
+# dbginfo's: a required-construct list read from the subject is a tautology,
+# which is how 45 of zstdf's 128 requirements got to be ones.
+if not only_abbrev:
+    seen = set(x.split(" ", 1)[1] for x in rshape)
+    for rec in rabbrev:
+        parts = rec.split()
+        if len(parts) >= 2 and parts[0].startswith("DW_AT_") \
+           and parts[1].startswith("DW_FORM_"):
+            # DW_FORM_implicit_const carries its value, so the record reads
+            # "DW_FORM_implicit_const: 1" and the colon is part of the token.
+            seen.add(parts[1].rstrip(":"))
+    for c in sorted(seen):
+        print("construct %s" % c)
+
 bad = 0
 if marc != 0:
     print("FAIL %s abbrev_exit (dbginfo --abbrev exited %d)" % (name, marc)); bad += 1
@@ -904,6 +922,7 @@ if [ "$nbuildfail" -gt 0 ]; then
 fi
 
 host_list="$hostbins $wild"
+: > "$work/constructs"
 for b in $bins $abbrev_only $hostbins $wild; do
 	[ -n "$b" ] || continue
 	mode=""
@@ -912,7 +931,15 @@ for b in $bins $abbrev_only $hostbins $wild; do
 	rc=$?
 	ncmp=$(printf '%s\n' "$out" | sed -n 's/^agree \([0-9]*\)$/\1/p')
 	[ -n "$ncmp" ] || ncmp=0
-	printf '%s\n' "$out" | grep -v '^agree '
+	printf '%s\n' "$out" | grep -v -e '^agree ' -e '^construct '
+	# Only the fixtures this file compiles count towards the required
+	# constructs. The host inputs would supply coverage a clone does not
+	# have, which is the defect itself with an extra step.
+	case " $host_list " in
+	*" $b "*) ;;
+	*) printf '%s\n' "$out" | sed -n 's/^construct //p' \
+		>> "$work/constructs" ;;
+	esac
 	nok=$(printf '%s\n' "$out" | grep -c '^ok  ')
 	nbad=$(printf '%s\n' "$out" | grep -c '^FAIL')
 	case " $host_list " in
@@ -959,6 +986,56 @@ for b in $bins $abbrev_only $hostbins $wild; do
 		fail=$((fail + 1))
 	fi
 done
+
+# The fixtures' CONTENT, against a list written down here. Nothing pinned it.
+# `main.c` was written with an enum, a union, a typedef, an array, a 64-bit
+# constant, a nested lexical block and a static inline function in it precisely
+# so that the comparisons above would have those constructs to compare, and
+# every comparison agrees just as well over a fixture that has none of them:
+# cutting main.c down to a struct and one call left the suite at 167 passed, 0
+# failed. Measured. The count of fixtures was gated three different ways and
+# their content not at all, which is zstdf's Huffman depths and jrnl's missing
+# constructs in a different format.
+#
+# The list is required, not descriptive: it names what the sources were written
+# to reach, and a gcc that stops emitting one of them turns this red and says
+# which. Both sides come off readelf -- the tags from its DIE dump, the forms
+# from its abbrev dump -- because a requirement read off the subject's own
+# output is satisfied by construction.
+#
+# The denominator is the number of entries in the list, counted here rather
+# than taken from the number that matched, because a total that is also its own
+# denominator cannot report a discrepancy: that is how jrnl's duplicated
+# requirement was counted twice and read as one more check. The duplicate is
+# checked for directly as well.
+REQUIRED="DW_TAG_compile_unit DW_TAG_structure_type DW_TAG_member \
+DW_TAG_base_type DW_TAG_pointer_type DW_TAG_const_type DW_TAG_typedef \
+DW_TAG_enumeration_type DW_TAG_enumerator DW_TAG_union_type \
+DW_TAG_array_type DW_TAG_subrange_type DW_TAG_subprogram \
+DW_TAG_formal_parameter DW_TAG_variable DW_TAG_lexical_block \
+DW_TAG_inlined_subroutine \
+DW_FORM_addr DW_FORM_block1 DW_FORM_data1 DW_FORM_data4 DW_FORM_data8 \
+DW_FORM_exprloc DW_FORM_flag DW_FORM_flag_present DW_FORM_implicit_const \
+DW_FORM_line_strp DW_FORM_ref4 DW_FORM_sec_offset DW_FORM_string \
+DW_FORM_strp"
+nreq=0
+for c in $REQUIRED; do nreq=$((nreq+1)); done
+nuniq=$(printf '%s\n' $REQUIRED | sort -u | wc -l)
+cmissing=""
+for c in $REQUIRED; do
+	grep -qx "$c" "$work/constructs" || cmissing="$cmissing $c"
+done
+nmissing=0
+for c in $cmissing; do nmissing=$((nmissing+1)); done
+if [ "$nreq" -ne "$nuniq" ]; then
+	bad "required constructs: the list names $nreq entries and only" \
+	    "$nuniq distinct ones, so one of them is satisfied twice"
+elif [ "$nmissing" -ne 0 ]; then
+	bad "required constructs: $nmissing of $nreq are in no fixture built" \
+	    "here, by readelf's own dump:$cmissing"
+else
+	ok "required constructs ($nreq of $nreq reached by the fixtures built here)"
+fi
 
 # ------------------------------------------------------- robustness sweep
 # Truncation is the cheapest fuzzer there is and it hits every length field in

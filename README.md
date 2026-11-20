@@ -274,19 +274,20 @@ ok   harness_report_fires (9 FAIL, exit 1, at least 9, 9 named)
 ok   harness_exit_checks_fire (13 FAIL, exit 1, at least 13, 13 named)
 ok   harness_oracle_fires (1 FAIL, exit 1, at least 1, 1 named)
 ok   directory argument errors cleanly
-ok   self_run_goes_red (against a mute tool: 103 passed, 99 failed, exit 1)
+ok   self_run_goes_red (against a mute tool: 104 passed, 99 failed, exit 1)
 ok   host total (4 host inputs, 96 checks)
 ok   agreement count (55 core, 36 host)
-ok   core total (167 checks from inputs built here)
+ok   required constructs (31 of 31 reached by the fixtures built here)
+ok   core total (168 checks from inputs built here)
 
 plus 96 passed from inputs this machine happens to have: d64 cpp5 c5 wild
 of which 55 and 36 compare a fact against readelf; the rest read one
 tool alone, sweep for crashes, or check this file
-167 passed, 0 failed
+168 passed, 0 failed
 ```
 
-Two numbers, and which one is which matters more than either. 263 checks ran.
-167 of them come from inputs this file builds from source, and that is the
+Two numbers, and which one is which matters more than either. 264 checks ran.
+168 of them come from inputs this file builds from source, and that is the
 headline, because it is the figure a fresh clone reproduces on any machine
 with gcc. The other 96 come from four inputs that are host state: `-gdwarf64`
 needs gcc 11, `cpp5` needs g++, `c5` needs clang, and `wild` is whatever
@@ -302,11 +303,11 @@ arriving with the host, which is what `classv` and `zstdf` were each found
 doing.
 
 Re-measured on a fresh clone with the four conditions forced false, after the
-figures moved: `167 passed, 0 failed`, the same headline as here, with
+figures moved: `168 passed, 0 failed`, the same headline as here, with
 `host total (0 host inputs, 0 checks)`, a `plus` line reading 0, and four
 `SKIP` lines naming 64-bit DWARF, templates and `DW_AT_specification`,
 `DW_FORM_strx`/`addrx` with the `str_offsets_base` prescan, and the
-third-party producer. A clone with all four present prints the 167 and 96 in
+third-party producer. A clone with all four present prints the 168 and 96 in
 the transcript above. `core total` gates the two counters against each other against a
 literal written beside them in `t/run.sh`: deleting the line that routes a
 host input's passes into the host counter gives `FAIL core total: counted 238,
@@ -323,16 +324,17 @@ now gives `FAIL host total: 4 host inputs accounted for 4 checks, expected
 88`, measured when the host contributed 88. On a clone with no g++, no clang, no gcc 11 and no third-party binary it
 expects 0 of them and says so.
 
-A third number says what the headline is not. Of the 167 core checks, 55 put
+A third number says what the headline is not. Of the 168 core checks, 55 put
 a fact dbginfo printed beside the same fact from readelf: nine comparisons on
 each of the six fixtures built here, plus the one `abbrevsyn` can make. The
-other 112 read readelf alone (the nine floors and `oracle_clean`), or dbginfo
+other 113 read readelf alone (the nine floors, `oracle_clean` and the
+required-construct list), or dbginfo
 alone (its four exit statuses and the three sweeps), or both without comparing
 a fact (the shrink-accept classification, which asks readelf whether it
 objects to the same mutant, and the nested-base pair), or neither
 (`check_count`, the two totals, and this file running itself against a mute
 tool). Every one of them can fail and several have, but none of them is an
-agreement with readelf, and `167 passed` should not be read as 167 of those.
+agreement with readelf, and `168 passed` should not be read as 168 of those.
 `sqlr` is where this question comes from: 52 of its 194 "agreements with
 SQLite" turned out never to invoke the program under test at all.
 
@@ -390,6 +392,31 @@ reference, `<0x4d>`, and prints a `DW_FORM_ref8` bare, `0x75`, which is the
 form `-gdwarf64` uses for the same thing. Without the fold the comparison
 reported that readelf had no references at all in `d64`, which is how the
 difference was found: a floor beside a comparison, objecting on the first run.
+
+Nothing pinned what the fixtures contain. `main.c` was written with an enum, a
+union, a typedef, an array, a 64-bit constant, a nested lexical block and a
+`static inline` function in it so that the comparisons would have those
+constructs to compare, and every comparison agrees just as well over a fixture
+holding none of them. Cutting `main.c` down to a struct and one call left the
+suite at `167 passed, 0 failed`, measured: the number of fixtures is gated
+three ways and their content was not gated at all. That is `zstdf`'s four
+Huffman depths and `jrnl`'s construct list in a different format.
+
+`required constructs` is a list of 31 names written down in `t/run.sh`: the
+tags and forms the fixture sources were written to reach, each of which must
+appear in readelf's own dump of some fixture this file builds. Both sides come
+off readelf, the tags from its DIE dump and the forms from its abbrev dump,
+because a requirement read off the subject's output is satisfied by
+construction, which is how 45 of `zstdf`'s 128 turned out to be tautologies.
+The host inputs are excluded on purpose: coverage arriving with `clang` or
+with whatever Go binary the machine ships is the defect with an extra step.
+The reduced `main.c` now gives `FAIL required constructs: 8 of 31 are in no
+fixture built here, by readelf's own dump: DW_TAG_const_type DW_TAG_typedef
+DW_TAG_enumeration_type ...`. The denominator counts the entries in the list
+rather than the names that matched, and the list is checked for a repeated
+name, because a total that is also its own denominator cannot report a
+discrepancy: adding a second `DW_TAG_member` gives `FAIL required constructs:
+the list names 32 entries and only 31 distinct ones`.
 
 The DIE tree's shape was the second thing printed and unchecked, and it was a
 rule applied one level below where it belongs. `die_names` compares a multiset
