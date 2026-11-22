@@ -488,6 +488,36 @@ Ranked, strongest first:
       a second DW_TAG_member gives "the list names 32 entries and only 31
       distinct ones". 167 -> 168 core checks.
 
+- [x] Classify the corruption sweep's accepts too, the way the shrink sweep's
+      are
+      why: the classification was written for one sweep and the other kept the
+      old defect. 644 of the corruption sweep's 840 runs exited 0 and nothing
+      looked at any of them. tarx repaired an accept direction in four places
+      out of five; grep the file for the shape, not for the call site named
+      last time.
+      done: both sweeps share one classify_accept, which takes a mutant and
+      our output instead of a section and a size. readelf objected to 44 of
+      the accepts and 20 were silent, in five families, all five now named:
+      a DW_LNE extended opcode whose length does not fit the unit (9, the
+      opcode loop broke with no diagnostic and the rest of the program
+      vanished); a null DIE at depth 0, closing a child list nothing opened
+      (4, readelf calls it a bogus end-of-siblings marker); a
+      DW_FORM_line_strp in a line unit's entry tables pointing past
+      .debug_line_str (3, where read_form has named this since it was written
+      and the entry-table reader printed "(none)"); a CU-relative reference
+      outside the unit (2); and one landing in the middle of another DIE (2,
+      which readelf reports as the abbreviation code it finds there). The
+      prescan records every DIE offset in the unit as it walks, and a
+      CU-relative reference is checked against that index, used only when the
+      prescan reached the end of the unit. DW_FORM_ref_addr is
+      section-relative and is not checked, and the Go binary's 36262 type
+      references are all ref_addr, so the strongest input in the corpus does
+      not exercise the new check. A row whose file register names no entry
+      also stopped printing "file=?". Reverting the five gives
+      "FAIL corruption accepts: 20 of the 644 accepted mutants dropped
+      something readelf objects to, with nothing in our output naming it".
+      168 -> 169 core checks.
+
 ### Milestone 2 - constructs we currently decline
 
 - [ ] Disassemble DWARF expressions in `DW_AT_location` / `DW_AT_frame_base`

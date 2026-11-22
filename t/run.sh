@@ -46,7 +46,7 @@ host_now=0        # set while a host-dependent input is being checked
 # mute tool, plus the host and agreement totals, plus this check itself. If a host input's passes ever leak
 # into the core counter, or a check is added to a core fixture without the
 # arithmetic being redone, this goes red.
-core_expected=168
+core_expected=169
 ok()   { if [ "$host_now" -eq 1 ]; then hpass=$((hpass+1)); else pass=$((pass+1)); fi
          printf 'ok   %s\n' "$*"; }
 bad()  { fail=$((fail+1))
@@ -1077,6 +1077,45 @@ else
 $errored rejected, 0 crashed or hung)"
 fi
 
+# An accepted mutant is a claim that there was nothing to object to, and this
+# sweep had no way to check that claim: 213 of its 410 runs exited 0 and were
+# counted only as "did not crash". A bound with that much room under it is
+# where a defect sits, which is what classv found when a real verifier bug
+# arrived as one more false accept inside its allowance. So every accept is
+# classified by the oracle's own diagnosis instead: readelf is asked about the
+# same mutant, and where readelf objects, our own output has to name something
+# it could not decode. A shrunk .debug_str does name it, once per string
+# ("<unresolved DW_FORM_strp 0x50: bad .debug_str offset>"), and that family is
+# the artefact of a deliberate choice. A line unit left 3 bytes short of a
+# header did not, and that is the defect this found.
+#
+# It takes a mutant and our output, not a section and a size, because the same
+# question belongs to every sweep here and the first version of it could only
+# be asked of one. tarx repaired an accept direction in four places and left
+# the fifth; the shape to look for is the shape, not the call site that was
+# named last time.
+classify_accept() {   # MUTANT OUR_OUTPUT FLAG -> ca_obj, ca_silent, ca_reason
+	ca_obj=0
+	ca_silent=0
+	ca_reason=
+	dumps='--debug-dump=info'
+	[ "$3" = "--all" ] && \
+	  dumps='--debug-dump=info --debug-dump=rawline --debug-dump=abbrev'
+	for d in $dumps; do
+		if ! readelf "$d" "$1" >/dev/null 2>"$work/re.err" \
+		   || [ -s "$work/re.err" ]; then
+			ca_obj=1
+			ca_reason=$(head -1 "$work/re.err")
+			break
+		fi
+	done
+	[ "$ca_obj" -eq 1 ] || return 0
+	grep -q -e unresolved -e skipped -e 'cannot decode' -e '^dbginfo:' \
+		"$2" && return 0
+	ca_silent=1
+	return 0
+}
+
 # Byte corruption. Random file offsets mostly land in machine code the parser
 # never reads, so the offsets come from inside the DWARF sections themselves:
 # that reliably produces absurd unit lengths, undeclared abbrev codes, bogus
@@ -1098,6 +1137,9 @@ PY
 corrupt=0
 ctried=0
 cerr=0
+cacc=0
+cobj=0
+csilent=0
 for off in $offs; do
 	python3 -c '
 import sys
@@ -1108,12 +1150,22 @@ for k in range(o, min(o + 3, len(d))):
 open(sys.argv[3], "wb").write(d)' "$victim" "$off" "$work/corrupt.bin"
 	for flag in --info --all; do
 		ctried=$((ctried+1))
-		timeout 10 "$DD" $flag "$work/corrupt.bin" >/dev/null 2>&1
+		timeout 10 "$DD" $flag "$work/corrupt.bin" \
+			>"$work/corrupt.out" 2>&1
 		rc=$?
 		[ "$rc" -eq 1 ] && cerr=$((cerr+1))
 		if [ "$rc" -gt 1 ]; then
 			corrupt=$((corrupt+1))
 			[ "$corrupt" -le 5 ] && echo "       corrupt @$off $flag -> exit $rc"
+		elif [ "$rc" -eq 0 ]; then
+			cacc=$((cacc+1))
+			classify_accept "$work/corrupt.bin" \
+				"$work/corrupt.out" "$flag"
+			cobj=$((cobj+ca_obj))
+			csilent=$((csilent+ca_silent))
+			[ "$ca_silent" -eq 1 ] && [ "$csilent" -le 5 ] && \
+			  printf '       corrupt @%s %s: exit 0 and nothing named; readelf says %s\n' \
+				"$off" "$flag" "$ca_reason"
 		fi
 	done
 done
@@ -1126,6 +1178,29 @@ elif [ "$corrupt" -eq 0 ]; then
 $cerr rejected, 0 crashed or hung)"
 else
 	bad "corruption sweep: $corrupt of $ctried runs crashed or hung"
+fi
+
+# The same question as the shrink sweep's, asked of the other sweep that has
+# accepts. 644 of its 840 runs exited 0 and nothing looked at any of them: the
+# classification was written for the shrink sweep and did not travel, which is
+# what tarx did with an accept direction repaired in four places out of five.
+# readelf objects to 32 of the accepts, every one of them now naming something
+# in our output. Before the five repairs below it objected to 44 and 20 were
+# silent, in five families: a malformed extended line op (9), a null DIE
+# closing a child list that was never opened (4), a .debug_line_str offset past
+# the end of the section (3), a CU-relative reference landing on no DIE (2),
+# and a reference into the middle of another DIE, which readelf reports as the
+# abbreviation it finds there (2).
+if [ "$csilent" -ne 0 ]; then
+	bad "corruption accepts: $csilent of the $cacc accepted mutants" \
+	    "dropped something readelf objects to, with nothing in our" \
+	    "output naming it"
+elif [ "$cobj" -eq 0 ]; then
+	bad "corruption accepts: readelf objected to none of the $cacc" \
+	    "accepted mutants, so nothing here classified anything"
+else
+	ok "corruption accepts classified ($cacc accepted, readelf objects to \
+$cobj of them, each named in our output)"
 fi
 
 # Truncating the whole file never reaches the DWARF decoders, because the
@@ -1183,40 +1258,6 @@ for i in range(shnum):
         sys.exit(0)
 sys.exit(2)   # section absent: caller skips
 PY
-# An accepted mutant is a claim that there was nothing to object to, and this
-# sweep had no way to check that claim: 213 of its 410 runs exited 0 and were
-# counted only as "did not crash". A bound with that much room under it is
-# where a defect sits, which is what classv found when a real verifier bug
-# arrived as one more false accept inside its allowance. So every accept is
-# classified by the oracle's own diagnosis instead: readelf is asked about the
-# same mutant, and where readelf objects, our own output has to name something
-# it could not decode. A shrunk .debug_str does name it, once per string
-# ("<unresolved DW_FORM_strp 0x50: bad .debug_str offset>"), and that family is
-# the artefact of a deliberate choice. A line unit left 3 bytes short of a
-# header did not, and that is the defect this found.
-classify_accept() {   # SECTION FLAG NEWSIZE
-	dumps='--debug-dump=info'
-	[ "$2" = "--all" ] && \
-	  dumps='--debug-dump=info --debug-dump=rawline --debug-dump=abbrev'
-	objected=0
-	reason=
-	for d in $dumps; do
-		if ! readelf "$d" "$work/shrunk.bin" >/dev/null 2>"$work/re.err" \
-		   || [ -s "$work/re.err" ]; then
-			objected=1
-			reason=$(head -1 "$work/re.err")
-			break
-		fi
-	done
-	[ "$objected" -eq 1 ] || return 0
-	sobj=$((sobj+1))
-	grep -q -e unresolved -e skipped -e 'cannot decode' -e '^dbginfo:' \
-		"$work/shrunk.out" && return 0
-	ssilent=$((ssilent+1))
-	[ "$ssilent" -le 5 ] && printf '       %s shrunk to %s %s: exit 0 and nothing named; readelf says %s\n' \
-		"$1" "$3" "$2" "$reason"
-	return 0
-}
 secs=0
 serr=0
 scrash=0
@@ -1256,7 +1297,13 @@ for sec in .debug_info .debug_abbrev .debug_line .debug_str .debug_line_str; do
 				  echo "       $sec shrunk to $ns $flag -> exit $rc"
 			elif [ "$rc" -eq 0 ]; then
 				sacc=$((sacc+1))
-				classify_accept "$sec" "$flag" "$ns"
+				classify_accept "$work/shrunk.bin" \
+					"$work/shrunk.out" "$flag"
+				sobj=$((sobj+ca_obj))
+				ssilent=$((ssilent+ca_silent))
+				[ "$ca_silent" -eq 1 ] && [ "$ssilent" -le 5 ] && \
+				  printf '       %s shrunk to %s %s: exit 0 and nothing named; readelf says %s\n' \
+					"$sec" "$ns" "$flag" "$ca_reason"
 			fi
 		done
 	done

@@ -880,6 +880,17 @@ typedef struct {
 	uint64_t cu_off;	/* .debug_info offset of this CU header */
 	uint64_t str_off_base;
 	uint64_t addr_base;
+	/* Where every DIE in this unit starts, ascending, filled in by the
+	 * prescan. A CU-relative reference whose target is not one of these
+	 * points at no DIE at all: readelf resolves such a reference eagerly
+	 * and warns, and we printed the number and said nothing. Only usable
+	 * once the prescan has walked the whole unit, hence the flag: during
+	 * the prescan itself, and after a prescan that stopped early on a form
+	 * it could not read, the index is short and would reject valid
+	 * references. */
+	const uint64_t *die_offs;
+	size_t ndie;
+	int die_index_ready;
 } Cu;
 
 enum { V_NONE, V_U, V_S, V_STR, V_BLOCK, V_REF, V_UNRES };
@@ -939,6 +950,31 @@ static int addrx_lookup(Elf *e, const Cu *cu, uint64_t idx, uint64_t *out,
 	}
 	*out = v;
 	return 1;
+}
+
+/* A CU-relative reference names a DIE in this unit. Three bytes of corruption
+ * in .debug_info turn one into 0xffff00c6, which is past the end of the unit,
+ * or into 0xff, which is inside the unit and in the middle of another DIE.
+ * readelf says "Unable to resolve ref form: uvalue ffff00c6 + cu_offset 0 > CU
+ * size 1fb" and "Unable to find entry for abbreviation 114" and we printed
+ * <0xffff00c6> and <0xff> with nothing to say. Both are a reference we cannot
+ * resolve, which the contract says must be named. */
+static void ref_check(const Cu *cu, Val *v)
+{
+	if (!cu->die_index_ready)
+		return;
+	size_t lo = 0, hi = cu->ndie;
+	while (lo < hi) {
+		size_t mid = lo + (hi - lo) / 2;
+		if (cu->die_offs[mid] == v->u)
+			return;
+		if (cu->die_offs[mid] < v->u)
+			lo = mid + 1;
+		else
+			hi = mid;
+	}
+	v->kind = V_UNRES;
+	v->why = "no DIE at that offset in this unit";
 }
 
 static int read_form(Rd *r, Elf *e, const Cu *cu, uint64_t form, int64_t ic,
@@ -1030,13 +1066,18 @@ static int read_form(Rd *r, Elf *e, const Cu *cu, uint64_t form, int64_t ic,
 		}
 		break;
 	}
-	case DW_FORM_ref1: v->kind = V_REF; v->u = cu->cu_off + rd_u8(r); break;
-	case DW_FORM_ref2: v->kind = V_REF; v->u = cu->cu_off + rd_u16(r); break;
-	case DW_FORM_ref4: v->kind = V_REF; v->u = cu->cu_off + rd_u32(r); break;
-	case DW_FORM_ref8: v->kind = V_REF; v->u = cu->cu_off + rd_u64(r); break;
+	case DW_FORM_ref1: v->kind = V_REF; v->u = cu->cu_off + rd_u8(r);
+		ref_check(cu, v); break;
+	case DW_FORM_ref2: v->kind = V_REF; v->u = cu->cu_off + rd_u16(r);
+		ref_check(cu, v); break;
+	case DW_FORM_ref4: v->kind = V_REF; v->u = cu->cu_off + rd_u32(r);
+		ref_check(cu, v); break;
+	case DW_FORM_ref8: v->kind = V_REF; v->u = cu->cu_off + rd_u64(r);
+		ref_check(cu, v); break;
 	case DW_FORM_ref_udata:
 		v->kind = V_REF;
 		v->u = cu->cu_off + rd_uleb(r);
+		ref_check(cu, v);
 		break;
 	case DW_FORM_ref_addr:
 		/* Section-relative, not CU-relative. */
@@ -1241,6 +1282,8 @@ static int dump_cu(Elf *e, Rd *r, uint64_t cu_off, int *bad)
 	int depth = 0;
 	int rc = 1;
 	int first_die = 1;
+	size_t ndieoffs = 0, cdieoffs = 64;
+	uint64_t *dieoffs = xmalloc(cdieoffs * sizeof *dieoffs);
 	while (r->pos < cu_end) {
 		uint64_t die_off = r->pos;
 		uint64_t code = rd_uleb(r);
@@ -1252,9 +1295,20 @@ static int dump_cu(Elf *e, Rd *r, uint64_t cu_off, int *bad)
 			break;
 		}
 		if (code == 0) {
-			if (depth > 0)
+			if (depth > 0) {
 				depth--;
-			continue;
+				continue;
+			}
+			/* A null DIE at depth 0 terminates a child list that was
+			 * never opened. readelf calls it a bogus end-of-siblings
+			 * marker and warns; we skipped it in silence and carried
+			 * on printing whatever followed as if it were part of the
+			 * tree. */
+			fprintf(stderr, "dbginfo: CU @0x%" PRIx64 ": null DIE at 0x%"
+			        PRIx64 " ends a child list that was never opened\n",
+			        cu_off, die_off);
+			rc = 0;
+			break;
 		}
 		const Abbrev *a = abbrev_find(&tab, code);
 		if (!a) {
@@ -1291,6 +1345,7 @@ static int dump_cu(Elf *e, Rd *r, uint64_t cu_off, int *bad)
 			Rd pre = *r;
 			Cu tmp = cu;
 			const Abbrev *pa = a;
+			dieoffs[ndieoffs++] = die_off;
 			for (;;) {
 				if (pa) {
 					for (size_t i = 0; i < pa->nattr; i++) {
@@ -1306,13 +1361,30 @@ static int dump_cu(Elf *e, Rd *r, uint64_t cu_off, int *bad)
 				}
 				if (pre.pos >= cu_end)
 					break;
+				uint64_t pdie = pre.pos;
 				uint64_t pcode = rd_uleb(&pre);
 				if (pre.err)
 					break;
 				pa = pcode ? abbrev_find(&tab, pcode) : NULL;
 				if (pcode && !pa)
 					break;	/* malformed; the real pass reports it */
+				if (pcode) {
+					if (ndieoffs == cdieoffs) {
+						cdieoffs *= 2;
+						uint64_t *nv = realloc(dieoffs,
+						                       cdieoffs * sizeof *nv);
+						if (!nv) die("out of memory");
+						dieoffs = nv;
+					}
+					dieoffs[ndieoffs++] = pdie;
+				}
 			}
+			/* Reached only by a prescan that walked the whole unit. A
+			 * short index would reject references that are perfectly
+			 * good, so the early exit above deliberately skips this. */
+			cu.die_offs = dieoffs;
+			cu.ndie = ndieoffs;
+			cu.die_index_ready = 1;
 prescanned: ;
 		}
 		char tb[64];
@@ -1345,6 +1417,7 @@ prescanned: ;
 			depth++;
 	}
 done:
+	free(dieoffs);
 	abbrev_free(&tab);
 	if (rc)
 		r->pos = cu_end;	/* trailing padding is legal */
@@ -1459,6 +1532,10 @@ static int dump_abbrev(Elf *e)
 /* .debug_line                                                        */
 /* ------------------------------------------------------------------ */
 
+/* Printed in place of a directory or file name whose string form did not
+ * resolve, so that the entry says what happened instead of reading as an
+ * entry with no name. The word "unresolved" is what the harness greps for. */
+#define UNRES_PATH "<unresolved DW_LNCT_path>"
 #define DW_LNCT_path 1
 #define DW_LNCT_directory_index 2
 #define DW_LNCT_timestamp 3
@@ -1587,8 +1664,19 @@ static int dump_line_prog(Elf *e, Rd *r, uint64_t unit_off, int verbose)
 					rc = 0;
 					break;
 				}
-				if (dforms[2 * j] == DW_LNCT_path && v.kind == V_STR)
+				if (dforms[2 * j] != DW_LNCT_path)
+					continue;
+				if (v.kind == V_STR)
 					nm = v.str;
+				else if (v.kind == V_UNRES)
+					/* A .debug_line_str offset past the end of
+					 * the section. read_form has named this
+					 * since the day it was written and the two
+					 * copies of the entry-table reader did not:
+					 * the name came out as "(none)", which
+					 * reads as a directory entry with no path
+					 * rather than as one we could not read. */
+					nm = UNRES_PATH;
 			}
 			if (!rc)
 				break;
@@ -1621,6 +1709,9 @@ static int dump_line_prog(Elf *e, Rd *r, uint64_t unit_off, int verbose)
 				}
 				if (fforms[2 * j] == DW_LNCT_path && v.kind == V_STR)
 					f.name = v.str;
+				else if (fforms[2 * j] == DW_LNCT_path &&
+				         v.kind == V_UNRES)
+					f.name = UNRES_PATH;
 				else if (fforms[2 * j] == DW_LNCT_directory_index)
 					f.dir = v.u;
 				else if (fforms[2 * j] == DW_LNCT_MD5 &&
@@ -1747,7 +1838,15 @@ static int dump_line_prog(Elf *e, Rd *r, uint64_t unit_off, int verbose)
 		const char *fn = NULL; \
 		size_t fi = (size_t)file; \
 		if (fi < nfiles) fn = files[fi].name; \
-		printf("  row file=%s line=", fn ? fn : "?"); \
+		/* A file register naming no entry in this unit's file table
+		 * used to print as "?", which reads as a row whose file is
+		 * unknown for some ordinary reason. It is a row we cannot
+		 * attribute, and the corruption sweep found readelf objecting
+		 * to the same mutant while this said nothing. */ \
+		printf("  row file="); \
+		if (fn) printf("%s", fn); \
+		else printf("<unresolved file index %" PRIu64 ">", file); \
+		printf(" line="); \
 		if (end_seq) printf("-"); else printf("%" PRIu64, line); \
 		printf(" addr=0x%" PRIx64 " col=%" PRIu64 " stmt=%d%s%s%s\n", \
 		       addr, col, is_stmt, \
@@ -1785,8 +1884,21 @@ static int dump_line_prog(Elf *e, Rd *r, uint64_t unit_off, int verbose)
 			/* Extended opcode: length-prefixed, so unknown ones are
 			 * skippable - which is exactly why the length is there. */
 			uint64_t elen = rd_uleb(r);
-			if (r->err || elen == 0 || elen > unit_end - r->pos)
+			if (r->err || elen == 0 || elen > unit_end - r->pos) {
+				/* readelf says "Badly formed extended line op
+				 * encountered!"; we broke out of the opcode loop
+				 * here and exited 0, having printed the rows up
+				 * to this point and no word about the rest of the
+				 * program. Nine of the corruption sweep's silent
+				 * accepts were this one branch. */
+				fprintf(stderr, "dbginfo: line unit @0x%" PRIx64
+				        ": extended opcode at 0x%zx has length %"
+				        PRIu64 ", which does not fit the unit;"
+				        " rest of the program skipped\n",
+				        unit_off, r->pos, elen);
+				rc = 0;
 				break;
+			}
 			size_t eend = r->pos + (size_t)elen;
 			uint8_t sub = rd_u8(r);
 			switch (sub) {
@@ -1819,8 +1931,13 @@ static int dump_line_prog(Elf *e, Rd *r, uint64_t unit_off, int verbose)
 					       " bytes, skipped)\n", sub, elen);
 				break;
 			}
-			if (eend > unit_end)
+			if (eend > unit_end) {
+				fprintf(stderr, "dbginfo: line unit @0x%" PRIx64
+				        ": extended opcode ends past the unit;"
+				        " rest of the program skipped\n", unit_off);
+				rc = 0;
 				break;
+			}
 			r->pos = eend;	/* trust the length, not our own decoding */
 			continue;
 		}
