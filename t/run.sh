@@ -46,7 +46,7 @@ host_now=0        # set while a host-dependent input is being checked
 # mute tool, plus the host and agreement totals, plus this check itself. If a host input's passes ever leak
 # into the core counter, or a check is added to a core fixture without the
 # arithmetic being redone, this goes red.
-core_expected=183
+core_expected=185
 ok()   { if [ "$host_now" -eq 1 ]; then hpass=$((hpass+1)); else pass=$((pass+1)); fi
          printf 'ok   %s\n' "$*"; }
 bad()  { fail=$((fail+1))
@@ -1592,6 +1592,50 @@ elif [ "$junk_ok" -eq 1 ]; then
 	ok "non-ELF and missing-debug-info inputs all refuse, exit 1 ($njunk inputs)"
 else
 	bad "non-ELF input did not error cleanly"
+fi
+
+# A 128-byte ELF declaring 1048576 section headers. The bound that used to stop
+# this was shnum > 1<<20, a count against a made-up ceiling, and this file is
+# under it: the xmalloc that follows took 50 MB of resident memory, measured
+# with /usr/bin/time, before the first header was read and found truncated.
+# readelf applies the bound that matters, which needs no constant, and says so
+# on stderr: "Reading 4194240 bytes extends past end of file for section
+# headers".
+#
+# Two checks, because the oracle objecting to the fixture and our own refusal
+# are different claims, and the refusal is checked on its MESSAGE: the old code
+# exited 1 too, one allocation later.
+cat > "$work/shdrbomb.py" <<'SBPY'
+import struct, sys
+d = bytearray(128)
+d[0:4] = b"\x7fELF"
+d[4] = 2          # ELFCLASS64
+d[5] = 1          # little-endian
+d[6] = 1          # EV_CURRENT
+struct.pack_into("<Q", d, 0x28, 64)               # e_shoff
+struct.pack_into("<HHH", d, 0x3a, 64, 0xffff, 0)  # shentsize, shnum, shstrndx
+struct.pack_into("<Q", d, 64 + 0x20, 1 << 20)     # extended count in shdr 0
+open(sys.argv[1], "wb").write(d)
+SBPY
+python3 "$work/shdrbomb.py" "$work/shdrbomb"
+readelf -S -W "$work/shdrbomb" >/dev/null 2>"$work/shdrbomb.err"
+if grep -q 'extends past end of file for section headers' \
+	"$work/shdrbomb.err"; then
+	ok "shdrbomb oracle (readelf: the header table extends past end of file)"
+else
+	bad "shdrbomb oracle: readelf did not object to a 128-byte file with" \
+	    "1048576 section headers, so the fixture no longer reaches the case"
+fi
+sbout=$("$DD" --sections "$work/shdrbomb" 2>&1)
+sbrc=$?
+if [ "$sbrc" -ne 1 ]; then
+	bad "shdrbomb refused: exit $sbrc on a 128-byte file declaring 1048576" \
+	    "section headers"
+elif ! printf '%s\n' "$sbout" | grep -q 'does not fit in a 128-byte file'; then
+	bad "shdrbomb refused: refused for another reason, so the size bound" \
+	    "did not run: $(printf '%s\n' "$sbout" | head -1)"
+else
+	ok "shdrbomb refused (by the table not fitting the file, not by a ceiling)"
 fi
 
 # The nested unit-level attribute, against readelf. Two checks, because the

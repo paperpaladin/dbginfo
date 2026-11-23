@@ -561,6 +561,30 @@ Ranked, strongest first:
       unreached by this corpus and is written down rather than counted.
       No new checks, 183 core.
 
+- [x] Replace the three bounds that compare a count against an offset
+      why: a threshold with slack in it is the shape that has hidden real
+      defects in five of the nine repositories it was looked for in, and
+      three bounds here compare a count against an absolute offset, so the
+      slack is whatever that offset happens to be.
+      done: the worst was the section header table. shnum > 1<<20 is a
+      made-up ceiling, and a 128-byte ELF declaring 1048576 section headers
+      passes it: the xmalloc that follows took 50 MB of resident memory,
+      measured with /usr/bin/time, before the first header was read and found
+      truncated. readelf applies the bound that needs no constant, that the
+      table fit in the file, and says "Reading 4194240 bytes extends past end
+      of file for section headers". The same bound here refuses that file at
+      1.3 MB. Two checks: that readelf objects to the fixture, and that we
+      refuse with the size message rather than merely exiting 1, since the
+      old code exited 1 too, one allocation later. Reverting gives "FAIL
+      shdrbomb refused: refused for another reason, so the size bound did not
+      run: truncated section header 1".
+      The other two are the DWARF5 line header's directory and file entry
+      counts against unit_end. Nothing was hiding behind either, since the
+      loop terminated on the cursor running out and said so; the tightening
+      moves two of the exhaustive sweep's mutants from accepted-with-a-
+      diagnostic to refused, which is what readelf does with them.
+      183 -> 185 core checks.
+
 ### Milestone 2 - constructs we currently decline
 
 - [ ] Disassemble DWARF expressions in `DW_AT_location` / `DW_AT_frame_base`

@@ -266,11 +266,13 @@ ok   wild line_stmt (119084 rows)
 ok   truncation sweep (804 runs over 201 prefixes, 804 rejected, 0 crashed or hung)
 ok   corruption sweep (840 runs inside .debug_* sections, 208 rejected, 0 crashed or hung)
 ok   corruption accepts classified (632 accepted, readelf objects to 32 of them, each named in our output)
-ok   exhaustive corruption sweep (780 runs, one per byte of the 390 bytes of .debug_* in tiny, 194 rejected, 0 crashed or hung)
-ok   exhaustive corruption accepts classified (586 accepted, readelf objects to 50 of them, each named in our output)
+ok   exhaustive corruption sweep (780 runs, one per byte of the 390 bytes of .debug_* in tiny, 196 rejected, 0 crashed or hung)
+ok   exhaustive corruption accepts classified (584 accepted, readelf objects to 48 of them, each named in our output)
 ok   section-shrink sweep (422 runs over 5 sections, 206 rejected, 0 crashed or hung)
 ok   shrink accepts classified (216 accepted, readelf objects to 143 of them, each named in our output)
 ok   non-ELF and missing-debug-info inputs all refuse, exit 1 (6 inputs)
+ok   shdrbomb oracle (readelf: the header table extends past end of file)
+ok   shdrbomb refused (by the table not fitting the file, not by a ceiling)
 ok   basesyn oracle (readelf warns about the duplicate base and resolves 3 indexed names)
 ok   basesyn names (beta beta beta , both tools exit 0)
 ok   harness_floors_fire (14 FAIL, exit 1, at least 10, 10 named)
@@ -278,20 +280,20 @@ ok   harness_report_fires (10 FAIL, exit 1, at least 10, 10 named)
 ok   harness_exit_checks_fire (14 FAIL, exit 1, at least 14, 14 named)
 ok   harness_oracle_fires (1 FAIL, exit 1, at least 1, 1 named)
 ok   directory argument errors cleanly
-ok   self_run_goes_red (against a mute tool: 110 passed, 112 failed, exit 1)
+ok   self_run_goes_red (against a mute tool: 111 passed, 113 failed, exit 1)
 ok   host total (4 host inputs, 104 checks)
 ok   agreement count (61 core, 40 host)
 ok   required constructs (34 of 34 reached by the fixtures built here)
-ok   core total (183 checks from inputs built here)
+ok   core total (185 checks from inputs built here)
 
 plus 104 passed from inputs this machine happens to have: d64 cpp5 c5 wild
 of which 61 and 40 compare a fact against readelf; the rest read one
 tool alone, sweep for crashes, or check this file
-183 passed, 0 failed
+185 passed, 0 failed
 ```
 
-Two numbers, and which one is which matters more than either. 287 checks ran.
-183 of them come from inputs this file builds from source, and that is the
+Two numbers, and which one is which matters more than either. 289 checks ran.
+185 of them come from inputs this file builds from source, and that is the
 headline, because it is the figure a fresh clone reproduces on any machine
 with gcc. The other 104 come from four inputs that are host state: `-gdwarf64`
 needs gcc 11, `cpp5` needs g++, `c5` needs clang, and `wild` is whatever
@@ -307,11 +309,11 @@ arriving with the host, which is what `classv` and `zstdf` were each found
 doing.
 
 Re-measured on a fresh clone with the four conditions forced false, after the
-figures moved: `183 passed, 0 failed`, the same headline as here, with
+figures moved: `185 passed, 0 failed`, the same headline as here, with
 `host total (0 host inputs, 0 checks)`, a `plus` line reading 0, and four
 `SKIP` lines naming 64-bit DWARF, templates and `DW_AT_specification`,
 `DW_FORM_strx`/`addrx` with the `str_offsets_base` prescan, and the
-third-party producer. A clone with all four present prints the 183 and 104 in
+third-party producer. A clone with all four present prints the 185 and 104 in
 the transcript above. `core total` gates the two counters against each other against a
 literal written beside them in `t/run.sh`: deleting the line that routes a
 host input's passes into the host counter gives `FAIL core total: counted 238,
@@ -328,17 +330,17 @@ now gives `FAIL host total: 4 host inputs accounted for 4 checks, expected
 88`, measured when the host contributed 88. On a clone with no g++, no clang, no gcc 11 and no third-party binary it
 expects 0 of them and says so.
 
-A third number says what the headline is not. Of the 183 core checks, 61 put
+A third number says what the headline is not. Of the 185 core checks, 61 put
 a fact dbginfo printed beside the same fact from readelf: ten comparisons on
 each of the six fixtures built here, plus the one `abbrevsyn` can make. The
-other 122 read readelf alone (the ten floors, `oracle_clean` and the
-required-construct list), or dbginfo
+other 124 read readelf alone (the ten floors, `oracle_clean`, the
+required-construct list and the two oracle preconditions), or dbginfo
 alone (its four exit statuses and the three sweeps), or both without comparing
 a fact (the shrink-accept classification, which asks readelf whether it
 objects to the same mutant, and the nested-base pair), or neither
 (`check_count`, the two totals, and this file running itself against a mute
 tool). Every one of them can fail and several have, but none of them is an
-agreement with readelf, and `183 passed` should not be read as 183 of those.
+agreement with readelf, and `185 passed` should not be read as 185 of those.
 `sqlr` is where this question comes from: 52 of its 194 "agreements with
 SQLite" turned out never to invoke the program under test at all.
 
@@ -587,6 +589,33 @@ objects to 32 of them, each named in our output`, and reverting the lot gives
 `FAIL corruption accepts: 20 of the 644 accepted mutants dropped something
 readelf objects to, with nothing in our output naming it`.
 
+The two figures in that line move with the length of the directory the suite
+runs in, because the fixtures are compiled without `-ffile-prefix-map` and the
+build directory goes into `tiny`'s `.debug_line_str`. 390 bytes here, 387 from
+a shorter path. What is gated is that the mutant count equals the byte count,
+not either number on its own.
+
+Three bounds in dbginfo.c compared a count against an offset, which is a
+threshold whose slack is whatever the offset happens to be. The worst was the
+section header table: `shnum > 1 << 20`, a made-up ceiling, and a 128-byte ELF
+declaring 1048576 section headers passed it, after which `xmalloc` took 50 MB
+of resident memory before the first header was read and found truncated,
+measured with `/usr/bin/time`. readelf applies the bound that needs no
+constant, that the table has to fit in the file, and says `Reading 4194240
+bytes extends past end of file for section headers`. With the same bound here
+that file is refused at 1.3 MB of resident memory. The check is on the refusal
+MESSAGE rather than the exit status, since the old code also exited 1, one
+allocation later: reverting it gives `FAIL shdrbomb refused: refused for
+another reason, so the size bound did not run: truncated section header 1`.
+
+The other two are the DWARF 5 line header's directory and file entry counts,
+compared against `unit_end`, an absolute offset into `.debug_line`. Each entry
+needs at least one byte, so the bound is the bytes left in the unit. No defect
+was hiding behind either: the loop terminated on the cursor running out and
+reported it. What the tightening changes is the verdict on two of the
+exhaustive sweep's mutants, which move from accepted-with-a-diagnostic to
+refused, which is what readelf does with them.
+
 Which of dbginfo's diagnostics counts as an answer was itself a rule applied a
 level too high. The first version accepted any of them for any objection, so
 shrinking `.debug_str`, which prints one `unresolved DW_FORM_strp` per string,
@@ -636,7 +665,7 @@ unit plus one, two and three bytes, read out of the section itself, and the
 same revert gives `FAIL shrink accepts: 9 of the 225 accepted mutants dropped
 something readelf objects to, with nothing in our output naming it`.
 
-The block above shows 92 of the 287 `ok` lines the suite prints, and only its
+The block above shows 94 of the 289 `ok` lines the suite prints, and only its
 total line and the lines it does show are current. The 20 missing from it
 first were the `subprogram_pcs` and `subprogram_pcs_nonempty` pairs, one of
 each per fixture; the 33 after that were the `abbrev_exit`, `abbrev` and

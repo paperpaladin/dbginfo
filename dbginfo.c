@@ -669,8 +669,17 @@ static void elf_load(Elf *e, const char *path)
 		if (shstrndx == 0xffff)
 			shstrndx = real_link;
 	}
-	if (shnum > (1u << 20))
-		die("%s: implausible section count %" PRIu64, path, shnum);
+	/* The bound used to be shnum > 1<<20, which is a count compared against
+	 * a made-up ceiling: a 128-byte file declaring 1048576 sections got
+	 * past it and the xmalloc below took 50 MB of resident memory before
+	 * the first header was read and found truncated. Measured with
+	 * /usr/bin/time. The real bound is the one readelf applies, that the
+	 * table has to fit in the file: "Reading 4194240 bytes extends past
+	 * end of file for section headers". It needs no constant. */
+	if (shoff > e->flen || shnum > (e->flen - shoff) / shentsize)
+		die("%s: section header table of %" PRIu64 " x %u bytes at "
+		    "0x%" PRIx64 " does not fit in a %zu-byte file", path,
+		    shnum, shentsize, shoff, e->flen);
 
 	e->nsec = shnum;
 	e->sec = xmalloc(shnum * sizeof *e->sec);
@@ -1771,7 +1780,16 @@ static int dump_line_prog(Elf *e, Rd *r, uint64_t unit_off, int verbose)
 			dforms[2 * i + 1] = rd_uleb(r);
 		}
 		uint64_t dcount = rd_uleb(r);
-		if (r->err || dcount > unit_end) { free(dforms); rc = 0; goto out; }
+		/* A count against an absolute offset, which is the same
+		 * shape as the section-header ceiling above: the slack was the
+		 * offset of the unit in the section. Each entry needs at least
+		 * one byte, so the bound is the bytes left in the unit. Two of
+		 * the exhaustive sweep's mutants move from accepted-with-a-
+		 * diagnostic to refused, which is what readelf does with
+		 * them. */
+		if (r->err || dcount > unit_end - r->pos) {
+			free(dforms); rc = 0; goto out;
+		}
 		for (uint64_t i = 0; i < dcount && rc; i++) {
 			const char *nm = NULL;
 			for (unsigned j = 0; j < dfc; j++) {
@@ -1814,7 +1832,9 @@ static int dump_line_prog(Elf *e, Rd *r, uint64_t unit_off, int verbose)
 			fforms[2 * i + 1] = rd_uleb(r);
 		}
 		uint64_t fcount = rd_uleb(r);
-		if (r->err || fcount > unit_end) { free(fforms); rc = 0; goto out; }
+		if (r->err || fcount > unit_end - r->pos) {
+			free(fforms); rc = 0; goto out;
+		}
 		for (uint64_t i = 0; i < fcount && rc; i++) {
 			FileEnt f = { NULL, 0, NULL };
 			for (unsigned j = 0; j < ffc; j++) {
