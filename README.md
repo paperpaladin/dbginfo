@@ -587,6 +587,24 @@ objects to 32 of them, each named in our output`, and reverting the lot gives
 `FAIL corruption accepts: 20 of the 644 accepted mutants dropped something
 readelf objects to, with nothing in our output naming it`.
 
+Which of dbginfo's diagnostics counts as an answer was itself a rule applied a
+level too high. The first version accepted any of them for any objection, so
+shrinking `.debug_str`, which prints one `unresolved DW_FORM_strp` per string,
+answered an objection from the line-table dump as well as one about a string:
+a second defect in the same mutant would have been masked by the first's own
+diagnosis. `classify_accept` records which dump objected and requires a
+diagnosis about that section. Nothing new came out of the tightening, which is
+the result rather than a reassurance, and the three patterns were checked for
+being load-bearing one at a time by replacing each with one that cannot match:
+the line-table pattern gives 4, 16 and 9 silent accepts across the three
+sweeps and the `.debug_info` pattern gives 28, 34 and 134.
+
+The `.debug_abbrev` pattern gives none, so no input in this corpus reaches it.
+The reason is the order: when three bytes of corruption make the abbrev dump
+object, the info dump has already objected to the same mutant, and
+`classify_accept` stops at the first. It is a branch nothing here exercises and
+it is written down rather than counted.
+
 Both of those sweeps sample. The corruption sweep takes 70 offsets per section
 at a fixed stride, which is the same 70 offsets however often it runs, and the
 truncation sweep takes 201 prefixes of a 17000-byte file. `tarx` found the

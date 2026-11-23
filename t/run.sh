@@ -1201,17 +1201,31 @@ classify_accept() {   # MUTANT OUR_OUTPUT FLAG -> ca_obj, ca_silent, ca_reason
 	dumps='--debug-dump=info'
 	[ "$3" = "--all" ] && \
 	  dumps='--debug-dump=info --debug-dump=rawline --debug-dump=abbrev'
+	ca_dump=
 	for d in $dumps; do
 		if ! readelf "$d" "$1" >/dev/null 2>"$work/re.err" \
 		   || [ -s "$work/re.err" ]; then
 			ca_obj=1
+			ca_dump=$d
 			ca_reason=$(head -1 "$work/re.err")
 			break
 		fi
 	done
 	[ "$ca_obj" -eq 1 ] || return 0
-	grep -q -e unresolved -e skipped -e 'cannot decode' -e '^dbginfo:' \
-		"$2" && return 0
+	# Which of our diagnostics counts depends on which dump objected. The
+	# first version of this accepted ANY of them for ANY objection, which
+	# is a rule applied a level too high: shrinking .debug_str prints one
+	# "unresolved DW_FORM_strp" per string, and that answered an objection
+	# from the line-table dump just as well as one about a string. A second
+	# defect in the same mutant was masked by the first mutant's own
+	# diagnosis. The section readelf complained about and the section we
+	# named have to be the same section.
+	case "$ca_dump" in
+	*rawline) pat='^dbginfo: line unit @\|^dbginfo: \.debug_line:\|unresolved DW_LNCT_path\|unresolved file index' ;;
+	*abbrev)  pat='bad abbrev table' ;;
+	*)        pat='^dbginfo: CU @\|^dbginfo: \.debug_info:\|unresolved DW_FORM\|rest of CU skipped\|cannot decode' ;;
+	esac
+	grep -q "$pat" "$2" && return 0
 	ca_silent=1
 	return 0
 }

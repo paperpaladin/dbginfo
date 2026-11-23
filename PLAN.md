@@ -543,6 +543,24 @@ Ranked, strongest first:
       fix here that did not travel. Reverting it gives "2 of the 582 accepted
       mutants dropped something readelf objects to". 169 -> 171 core checks.
 
+- [x] Require the accept classification to name the section readelf objected to
+      why: "did our output name anything" is the rule one level above the one
+      that matters. A shrunk .debug_str prints one unresolved string per
+      string in it, and that answered an objection from the line-table dump
+      as well as an objection about a string, so a second defect in the same
+      mutant was masked by the first's own diagnosis.
+      done: classify_accept records which dump objected and greps for a
+      diagnosis about that section. Nothing new came out of it, which is the
+      measurement and not a reassurance. Each of the three patterns was
+      checked for being load-bearing by replacing it with one that cannot
+      match: the line-table pattern gives 4, 16 and 9 silent accepts across
+      the three sweeps, and the .debug_info one gives 28, 34 and 134. The
+      .debug_abbrev pattern gives none, because when corruption makes the
+      abbrev dump object the info dump has already objected to the same
+      mutant and classify_accept stops at the first, so that branch is
+      unreached by this corpus and is written down rather than counted.
+      No new checks, 183 core.
+
 ### Milestone 2 - constructs we currently decline
 
 - [ ] Disassemble DWARF expressions in `DW_AT_location` / `DW_AT_frame_base`
