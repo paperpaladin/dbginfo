@@ -518,6 +518,27 @@ Ranked, strongest first:
       something readelf objects to, with nothing in our output naming it".
       168 -> 169 core checks.
 
+- [x] Corrupt every byte of a small input, not every 7919th byte of a large one
+      why: the corruption sweep takes 70 offsets per section at a fixed
+      stride and the truncation sweep 201 prefixes of a 17000-byte file.
+      A fixed sample is the same sample however often it runs, which is what
+      tarx found when a seeded 3.5 per cent of an archive went on reporting
+      the same 3.5 per cent; its answer was an exhaustive sweep over a small
+      input.
+      done: the same three-byte mutation over every byte of every .debug_*
+      section of tiny, 390 offsets, 780 runs, accepts classified through the
+      same classify_accept as the other two sweeps. Being exhaustive is
+      checked and not asserted: the mutant count must equal the bytes those
+      sections hold, read from the section headers.
+      It found a defect on the first run. Three bytes of 0xff over the CU
+      version field give version 65535; dbginfo took the DWARF5 branch and
+      printed a unit header and a DIE tree, where readelf says "CU at offset
+      0 contains corrupt or unsupported version number: 65535".
+      dump_line_prog has refused an unsupported line-unit version since the
+      day it was written and dump_cu had no version check at all, the fourth
+      fix here that did not travel. Reverting it gives "2 of the 582 accepted
+      mutants dropped something readelf objects to". 169 -> 171 core checks.
+
 ### Milestone 2 - constructs we currently decline
 
 - [ ] Disassemble DWARF expressions in `DW_AT_location` / `DW_AT_frame_base`

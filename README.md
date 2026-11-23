@@ -265,6 +265,8 @@ ok   wild line_stmt (119084 rows)
 ok   truncation sweep (804 runs over 201 prefixes, 804 rejected, 0 crashed or hung)
 ok   corruption sweep (840 runs inside .debug_* sections, 208 rejected, 0 crashed or hung)
 ok   corruption accepts classified (632 accepted, readelf objects to 32 of them, each named in our output)
+ok   exhaustive corruption sweep (780 runs, one per byte of the 390 bytes of .debug_* in tiny, 194 rejected, 0 crashed or hung)
+ok   exhaustive corruption accepts classified (586 accepted, readelf objects to 50 of them, each named in our output)
 ok   section-shrink sweep (422 runs over 5 sections, 206 rejected, 0 crashed or hung)
 ok   shrink accepts classified (216 accepted, readelf objects to 143 of them, each named in our output)
 ok   non-ELF and missing-debug-info inputs all refuse, exit 1 (6 inputs)
@@ -275,20 +277,20 @@ ok   harness_report_fires (9 FAIL, exit 1, at least 9, 9 named)
 ok   harness_exit_checks_fire (13 FAIL, exit 1, at least 13, 13 named)
 ok   harness_oracle_fires (1 FAIL, exit 1, at least 1, 1 named)
 ok   directory argument errors cleanly
-ok   self_run_goes_red (against a mute tool: 104 passed, 100 failed, exit 1)
+ok   self_run_goes_red (against a mute tool: 104 passed, 102 failed, exit 1)
 ok   host total (4 host inputs, 96 checks)
 ok   agreement count (55 core, 36 host)
 ok   required constructs (31 of 31 reached by the fixtures built here)
-ok   core total (169 checks from inputs built here)
+ok   core total (171 checks from inputs built here)
 
 plus 96 passed from inputs this machine happens to have: d64 cpp5 c5 wild
 of which 55 and 36 compare a fact against readelf; the rest read one
 tool alone, sweep for crashes, or check this file
-169 passed, 0 failed
+171 passed, 0 failed
 ```
 
-Two numbers, and which one is which matters more than either. 265 checks ran.
-169 of them come from inputs this file builds from source, and that is the
+Two numbers, and which one is which matters more than either. 267 checks ran.
+171 of them come from inputs this file builds from source, and that is the
 headline, because it is the figure a fresh clone reproduces on any machine
 with gcc. The other 96 come from four inputs that are host state: `-gdwarf64`
 needs gcc 11, `cpp5` needs g++, `c5` needs clang, and `wild` is whatever
@@ -304,11 +306,11 @@ arriving with the host, which is what `classv` and `zstdf` were each found
 doing.
 
 Re-measured on a fresh clone with the four conditions forced false, after the
-figures moved: `169 passed, 0 failed`, the same headline as here, with
+figures moved: `171 passed, 0 failed`, the same headline as here, with
 `host total (0 host inputs, 0 checks)`, a `plus` line reading 0, and four
 `SKIP` lines naming 64-bit DWARF, templates and `DW_AT_specification`,
 `DW_FORM_strx`/`addrx` with the `str_offsets_base` prescan, and the
-third-party producer. A clone with all four present prints the 169 and 96 in
+third-party producer. A clone with all four present prints the 171 and 96 in
 the transcript above. `core total` gates the two counters against each other against a
 literal written beside them in `t/run.sh`: deleting the line that routes a
 host input's passes into the host counter gives `FAIL core total: counted 238,
@@ -325,17 +327,17 @@ now gives `FAIL host total: 4 host inputs accounted for 4 checks, expected
 88`, measured when the host contributed 88. On a clone with no g++, no clang, no gcc 11 and no third-party binary it
 expects 0 of them and says so.
 
-A third number says what the headline is not. Of the 169 core checks, 55 put
+A third number says what the headline is not. Of the 171 core checks, 55 put
 a fact dbginfo printed beside the same fact from readelf: nine comparisons on
 each of the six fixtures built here, plus the one `abbrevsyn` can make. The
-other 114 read readelf alone (the nine floors, `oracle_clean` and the
+other 116 read readelf alone (the nine floors, `oracle_clean` and the
 required-construct list), or dbginfo
 alone (its four exit statuses and the three sweeps), or both without comparing
 a fact (the shrink-accept classification, which asks readelf whether it
 objects to the same mutant, and the nested-base pair), or neither
 (`check_count`, the two totals, and this file running itself against a mute
 tool). Every one of them can fail and several have, but none of them is an
-agreement with readelf, and `169 passed` should not be read as 169 of those.
+agreement with readelf, and `171 passed` should not be read as 171 of those.
 `sqlr` is where this question comes from: 52 of its 194 "agreements with
 SQLite" turned out never to invoke the program under test at all.
 
@@ -556,6 +558,29 @@ objects to 32 of them, each named in our output`, and reverting the lot gives
 `FAIL corruption accepts: 20 of the 644 accepted mutants dropped something
 readelf objects to, with nothing in our output naming it`.
 
+Both of those sweeps sample. The corruption sweep takes 70 offsets per section
+at a fixed stride, which is the same 70 offsets however often it runs, and the
+truncation sweep takes 201 prefixes of a 17000-byte file. `tarx` found the
+same thing in its own sweep, where a fixed seed over 3.5 per cent of an archive
+went on reporting that 3.5 per cent, and its answer was to add an exhaustive
+sweep over a small input instead of a sampled one over a large input. So the
+same three-byte mutation is applied to every byte of every `.debug_*` section
+of `tiny`, where exhaustive is 390 offsets. The claim of being exhaustive is
+checked rather than asserted: the number of mutants has to equal the number of
+bytes those sections hold, read from the section headers, or the sweep says it
+is not exhaustive.
+
+It found a defect in its first run. Three bytes of 0xff over the CU version
+field give version 65535, dbginfo took the DWARF 5 branch on it and printed a
+unit header and a DIE tree, and readelf says `CU at offset 0 contains corrupt
+or unsupported version number: 65535`. `dump_line_prog` has refused an
+unsupported line-unit version since the day it was written, in the same words
+the fix now uses, and `dump_cu` had no version check at all: the fourth fix in
+this repository that did not travel. The strided sweep could not see it,
+partly because it runs on `g5` and not on `tiny`, and partly because landing
+on the two bytes of a version field is what a stride of 7919 is unlikely to
+do.
+
 The classification was vacuous when first written, which is the part worth
 keeping. The sweep shrinks each section to 41 even fractions of its size, and
 none of those 41 leaves a tail of one to three bytes, so reverting the fix left
@@ -564,7 +589,7 @@ unit plus one, two and three bytes, read out of the section itself, and the
 same revert gives `FAIL shrink accepts: 9 of the 225 accepted mutants dropped
 something readelf objects to, with nothing in our output naming it`.
 
-The block above shows 89 of the 265 `ok` lines the suite prints, and only its
+The block above shows 91 of the 267 `ok` lines the suite prints, and only its
 total line and the lines it does show are current. The 20 missing from it
 first were the `subprogram_pcs` and `subprogram_pcs_nonempty` pairs, one of
 each per fixture; the 33 after that were the `abbrev_exit`, `abbrev` and

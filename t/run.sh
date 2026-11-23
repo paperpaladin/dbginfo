@@ -46,7 +46,7 @@ host_now=0        # set while a host-dependent input is being checked
 # mute tool, plus the host and agreement totals, plus this check itself. If a host input's passes ever leak
 # into the core counter, or a check is added to a core fixture without the
 # arithmetic being redone, this goes red.
-core_expected=169
+core_expected=171
 ok()   { if [ "$host_now" -eq 1 ]; then hpass=$((hpass+1)); else pass=$((pass+1)); fi
          printf 'ok   %s\n' "$*"; }
 bad()  { fail=$((fail+1))
@@ -1201,6 +1201,109 @@ elif [ "$cobj" -eq 0 ]; then
 else
 	ok "corruption accepts classified ($cacc accepted, readelf objects to \
 $cobj of them, each named in our output)"
+fi
+
+# The sweep above samples. 70 offsets per section at a fixed stride is the same
+# 70 offsets however often it runs, which is what tarx found when a fixed seed
+# over 3.5 per cent of an archive kept reporting the same 3.5 per cent. So the
+# same mutation is also applied to EVERY byte of every .debug_* section of the
+# smallest fixture, where exhaustive is 389 offsets rather than 17000, and the
+# claim of being exhaustive is checked against the section sizes rather than
+# asserted. It found a defect the strided sweep had not: three bytes of 0xff
+# over the CU version field give version 65535, which dbginfo took the DWARF5
+# branch on and printed a header and a DIE tree for, while readelf said "CU at
+# offset 0 contains corrupt or unsupported version number: 65535".
+# dump_line_prog had refused an unsupported line-unit version since the day it
+# was written; dump_cu had no version check at all.
+exvictim="$work/tiny"
+if [ ! -f "$exvictim" ]; then
+	bad "exhaustive corruption sweep: no tiny fixture to corrupt"
+else
+mkdir -p "$work/ex"
+cat > "$work/exgen.py" <<'EXPY'
+import re, subprocess, sys
+# argv: VICTIM [OUTDIR]. With an outdir it writes one mutant per byte of every
+# .debug_* section and prints how many; without one it prints the number of
+# bytes those sections hold, which is what exhaustive has to mean.
+victim = sys.argv[1]
+outdir = sys.argv[2] if len(sys.argv) > 2 else None
+out = subprocess.run(["readelf", "-S", "-W", victim],
+                     capture_output=True, text=True).stdout
+want = (".debug_info", ".debug_abbrev", ".debug_line", ".debug_str",
+        ".debug_line_str")
+secs = [(nm, int(o, 16), int(sz, 16)) for nm, o, sz in re.findall(
+        r"\[\s*\d+\]\s+(\.debug_\w+)\s+\S+\s+\S+\s+([0-9a-f]+)\s+([0-9a-f]+)",
+        out) if nm in want]
+if outdir is None:
+    print(sum(sz for _nm, _o, sz in secs))
+    sys.exit(0)
+d = bytearray(open(victim, "rb").read())
+n = 0
+for nm, o, sz in secs:
+    for i in range(sz):
+        m = bytearray(d)
+        for k in range(o + i, min(o + i + 3, len(m))):
+            m[k] = 0xff
+        open("%s/%s-%05d.bin" % (outdir, nm[7:], i), "wb").write(m)
+        n += 1
+print(n)
+EXPY
+exbytes=$(python3 "$work/exgen.py" "$exvictim" "$work/ex")
+# What exhaustive means here, taken from the section headers rather than from
+# the number of files that turned up. A generator producing half the mutants
+# would otherwise report half a sweep as a whole one.
+exwant=$(python3 "$work/exgen.py" "$exvictim")
+exrun=0
+exrej=0
+excrash=0
+exacc=0
+exobj=0
+exsilent=0
+for f in "$work/ex"/*.bin; do
+	for flag in --info --all; do
+		exrun=$((exrun+1))
+		timeout 10 "$DD" $flag "$f" >"$work/ex.out" 2>&1
+		rc=$?
+		if [ "$rc" -eq 1 ]; then
+			exrej=$((exrej+1))
+		elif [ "$rc" -gt 1 ]; then
+			excrash=$((excrash+1))
+			[ "$excrash" -le 5 ] && \
+			  echo "       $(basename "$f") $flag -> exit $rc"
+		else
+			exacc=$((exacc+1))
+			classify_accept "$f" "$work/ex.out" "$flag"
+			exobj=$((exobj+ca_obj))
+			exsilent=$((exsilent+ca_silent))
+			[ "$ca_silent" -eq 1 ] && [ "$exsilent" -le 5 ] && \
+			  printf '       %s %s: exit 0 and nothing named; readelf says %s\n' \
+				"$(basename "$f")" "$flag" "$ca_reason"
+		fi
+	done
+done
+if [ "$excrash" -ne 0 ]; then
+	bad "exhaustive corruption sweep: $excrash of $exrun runs crashed or hung"
+elif [ "$exbytes" != "$exwant" ]; then
+	bad "exhaustive corruption sweep: $exbytes mutants for $exwant bytes of" \
+	    ".debug_* section, so it is not exhaustive"
+elif [ "$exrej" -eq 0 ]; then
+	bad "exhaustive corruption sweep: nothing was rejected; it is vacuous"
+else
+	ok "exhaustive corruption sweep ($exrun runs, one per byte of the \
+$exwant bytes of .debug_* in tiny, $exrej rejected, 0 crashed or hung)"
+fi
+if [ "$exsilent" -ne 0 ]; then
+	bad "exhaustive corruption accepts: $exsilent of the $exacc accepted" \
+	    "mutants dropped something readelf objects to, with nothing in" \
+	    "our output naming it"
+elif [ "$exobj" -eq 0 ]; then
+	bad "exhaustive corruption accepts: readelf objected to none of the" \
+	    "$exacc accepted mutants, so nothing here classified anything"
+else
+	ok "exhaustive corruption accepts classified ($exacc accepted, readelf \
+objects to $exobj of them, each named in our output)"
+fi
+rm -rf "$work/ex"
 fi
 
 # Truncating the whole file never reaches the DWARF decoders, because the

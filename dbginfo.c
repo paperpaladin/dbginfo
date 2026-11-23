@@ -1228,6 +1228,20 @@ static int dump_cu(Elf *e, Rd *r, uint64_t cu_off, int *bad)
 	size_t cu_end = body + (size_t)len;
 
 	cu.version = rd_u16(r);
+	if (r->err)
+		return 0;
+	/* dump_line_prog has refused an unsupported line-unit version since it
+	 * was written and this did not. Three bytes of 0xff over the version
+	 * field gave version 65535, which took the DWARF5 branch below and
+	 * printed a CU header and a DIE tree; readelf says "CU at offset 0
+	 * contains corrupt or unsupported version number: 65535" and we exited
+	 * 0 with nothing to say. Found by corrupting every byte of a small
+	 * binary rather than every 7919th byte of a large one. */
+	if (cu.version < 2 || cu.version > 5) {
+		fprintf(stderr, "dbginfo: CU @0x%" PRIx64 ": version %" PRIu64
+		        " not supported (we handle 2-5)\n", cu_off, cu.version);
+		return 0;
+	}
 	uint64_t ut = 1, abbrev_off = 0;
 	if (cu.version >= 5) {
 		/* DWARF5 reordered the header and added unit_type. */
