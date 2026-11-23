@@ -190,6 +190,7 @@ cc -std=c11 -O2 -g -Wall -Wextra -Wshadow -Wpedantic -o dbginfo dbginfo.c
 ./t/run.sh
 --- wild binary: /usr/bin/host-spawn
 --- oracle: readelf --debug-dump=info / =decodedline
+ok   g5 sections (36 section headers)
 ok   g5 info_exit
 ok   g5 line_exit
 ok   g5 cu_names (2 CUs)
@@ -276,30 +277,30 @@ ok   shdrbomb refused (by the table not fitting the file, not by a ceiling)
 ok   basesyn oracle (readelf warns about the duplicate base and resolves 3 indexed names)
 ok   basesyn names (beta beta beta , both tools exit 0)
 ok   harness_floors_fire (14 FAIL, exit 1, at least 10, 10 named)
-ok   harness_report_fires (10 FAIL, exit 1, at least 10, 10 named)
-ok   harness_exit_checks_fire (14 FAIL, exit 1, at least 14, 14 named)
+ok   harness_report_fires (11 FAIL, exit 1, at least 11, 11 named)
+ok   harness_exit_checks_fire (16 FAIL, exit 1, at least 16, 16 named)
 ok   harness_oracle_fires (1 FAIL, exit 1, at least 1, 1 named)
 ok   directory argument errors cleanly
-ok   self_run_goes_red (against a mute tool: 111 passed, 113 failed, exit 1)
-ok   host total (4 host inputs, 104 checks)
-ok   agreement count (61 core, 40 host)
+ok   self_run_goes_red (against a mute tool: 123 passed, 123 failed, exit 1)
+ok   host total (4 host inputs, 116 checks)
+ok   agreement count (67 core, 44 host)
 ok   required constructs (34 of 34 reached by the fixtures built here)
-ok   core total (185 checks from inputs built here)
+ok   core total (203 checks from inputs built here)
 
-plus 104 passed from inputs this machine happens to have: d64 cpp5 c5 wild
-of which 61 and 40 compare a fact against readelf; the rest read one
+plus 116 passed from inputs this machine happens to have: d64 cpp5 c5 wild
+of which 67 and 44 compare a fact against readelf; the rest read one
 tool alone, sweep for crashes, or check this file
-185 passed, 0 failed
+203 passed, 0 failed
 ```
 
-Two numbers, and which one is which matters more than either. 289 checks ran.
-185 of them come from inputs this file builds from source, and that is the
+Two numbers, and which one is which matters more than either. 319 checks ran.
+203 of them come from inputs this file builds from source, and that is the
 headline, because it is the figure a fresh clone reproduces on any machine
-with gcc. The other 104 come from four inputs that are host state: `-gdwarf64`
+with gcc. The other 116 come from four inputs that are host state: `-gdwarf64`
 needs gcc 11, `cpp5` needs g++, `c5` needs clang, and `wild` is whatever
 third-party binary with debug info the machine happens to ship. Each of the
 four prints a `SKIP` naming what went untested when it is absent, and the
-`plus` line is printed whether the host contributed 104 or 0.
+`plus` line is printed whether the host contributed 116 or 0.
 
 It used to be one number. On a machine with only gcc, the same suite printed
 `105 passed, 0 failed` against this machine's 169, measured by forcing the
@@ -309,11 +310,11 @@ arriving with the host, which is what `classv` and `zstdf` were each found
 doing.
 
 Re-measured on a fresh clone with the four conditions forced false, after the
-figures moved: `185 passed, 0 failed`, the same headline as here, with
+figures moved: `203 passed, 0 failed`, the same headline as here, with
 `host total (0 host inputs, 0 checks)`, a `plus` line reading 0, and four
 `SKIP` lines naming 64-bit DWARF, templates and `DW_AT_specification`,
 `DW_FORM_strx`/`addrx` with the `str_offsets_base` prescan, and the
-third-party producer. A clone with all four present prints the 185 and 104 in
+third-party producer. A clone with all four present prints the 203 and 116 in
 the transcript above. `core total` gates the two counters against each other against a
 literal written beside them in `t/run.sh`: deleting the line that routes a
 host input's passes into the host counter gives `FAIL core total: counted 238,
@@ -324,23 +325,23 @@ the host counter except the line that prints it, so `core total`, which
 watches the core counter, could not see host checks being counted in neither
 column. Deleting the increment that routes them left `118 passed, 0 failed`
 with 64 checks accounted for nowhere and the `plus` line quietly reading 4.
-The gate counts checks rather than passes, 26 per input, so an ordinary
+The gate counts checks rather than passes, 29 per input, so an ordinary
 disagreement with readelf does not fail it a second time; the same mutation
 now gives `FAIL host total: 4 host inputs accounted for 4 checks, expected
 88`, measured when the host contributed 88. On a clone with no g++, no clang, no gcc 11 and no third-party binary it
 expects 0 of them and says so.
 
-A third number says what the headline is not. Of the 185 core checks, 61 put
-a fact dbginfo printed beside the same fact from readelf: ten comparisons on
+A third number says what the headline is not. Of the 203 core checks, 67 put
+a fact dbginfo printed beside the same fact from readelf: eleven comparisons on
 each of the six fixtures built here, plus the one `abbrevsyn` can make. The
-other 124 read readelf alone (the ten floors, `oracle_clean`, the
+other 136 read readelf alone (the eleven floors, `oracle_clean`, the
 required-construct list and the two oracle preconditions), or dbginfo
 alone (its four exit statuses and the three sweeps), or both without comparing
 a fact (the shrink-accept classification, which asks readelf whether it
 objects to the same mutant, and the nested-base pair), or neither
 (`check_count`, the two totals, and this file running itself against a mute
 tool). Every one of them can fail and several have, but none of them is an
-agreement with readelf, and `185 passed` should not be read as 185 of those.
+agreement with readelf, and `203 passed` should not be read as 203 of those.
 `sqlr` is where this question comes from: 52 of its 194 "agreements with
 SQLite" turned out never to invoke the program under test at all.
 
@@ -371,7 +372,7 @@ total fall by 14. With the six named, the same mutation gives `FAIL
 harness_floors_fire: no FAIL from die_names_nonempty line_rows_nonempty
 line_stmt_nonempty`.
 
-Each per-binary block is also counted against a literal, 25 checks for a real
+Each per-binary block is also counted against a literal, 28 checks for a real
 binary and 4 for the abbrev-only fixture, with the number of those that are
 readelf comparisons printed beside it. The guard that was there before only
 noticed a comparator run that produced *nothing*, so one that quietly stopped
@@ -443,6 +444,28 @@ every `DW_TAG_lexical_block` fails `die_shape` on nine inputs and
 attribute list. readelf writes the null DIE closing each level as
 `Abbrev Number: 0` with no tag and we do not print it at all; it says nothing
 the depth sequence does not, so both sides skip it.
+
+`--sections` is one of the four things the contract says this program prints
+and nothing compared it to anything, with `readelf -S -W` sitting right there
+and already used elsewhere in `t/run.sh` for its own purposes. Asked for the
+first time, the two tools disagreed: readelf has `.bss` at 8 bytes and dbginfo
+printed 0. `sh_size` as the header declares it and the number of bytes of the
+file a section occupies are different numbers for `SHT_NOBITS`, which has a
+size and no file bytes, and for a truncated header, which declares more than
+the file holds. `--sections` was printing the second under the name of the
+first. Both are kept now and the declared one is what prints. Reverting it
+fails `sections` on all ten inputs.
+
+What is compared is the index, the name and `sh_size`. The type and the flags
+are left out: readelf renders them as names and letters, `NOBITS` and `WA`,
+where dbginfo prints the raw numbers, so comparing them would need a table of
+binutils spellings on the harness side whose entries no fixture would reach.
+
+`sections_nonempty` is the one floor the `harness_floors_fire` self-check does
+not name, because every fixture here is a real ELF with a section header table
+and nothing available can make that floor fire. It guards against the oracle
+disappearing rather than against two empty lists agreeing, and it is
+unwatched.
 
 Four attributes hold a code out of a closed set, and until now dbginfo printed
 the number alone where readelf prints `29 (C11)`. Rendering them was a non-goal
@@ -665,7 +688,7 @@ unit plus one, two and three bytes, read out of the section itself, and the
 same revert gives `FAIL shrink accepts: 9 of the 225 accepted mutants dropped
 something readelf objects to, with nothing in our output naming it`.
 
-The block above shows 94 of the 289 `ok` lines the suite prints, and only its
+The block above shows 95 of the 319 `ok` lines the suite prints, and only its
 total line and the lines it does show are current. The 20 missing from it
 first were the `subprogram_pcs` and `subprogram_pcs_nonempty` pairs, one of
 each per fixture; the 33 after that were the `abbrev_exit`, `abbrev` and
@@ -806,6 +829,9 @@ What does not work.
 - DWARF expressions are not disassembled. `DW_AT_location` prints
   `9 byte block: 03 10 40 00 ...` where readelf prints `(DW_OP_addr: 4010)`.
   Honest, but less useful.
+- The section type and flags print as raw numbers, `type=0x8 flags=0x3`, where
+  readelf prints `NOBITS` and `WA`. The comparison against `readelf -S -W`
+  covers the index, the name and `sh_size` for that reason.
 - Enumerated attribute values are named for `DW_AT_language`,
   `DW_AT_encoding`, `DW_AT_inline` and `DW_AT_virtuality` and for nothing
   else, so `DW_AT_accessibility`, `DW_AT_calling_convention`,

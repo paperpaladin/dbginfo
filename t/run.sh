@@ -46,7 +46,7 @@ host_now=0        # set while a host-dependent input is being checked
 # mute tool, plus the host and agreement totals, plus this check itself. If a host input's passes ever leak
 # into the core counter, or a check is added to a core fixture without the
 # arithmetic being redone, this goes red.
-core_expected=185
+core_expected=203
 ok()   { if [ "$host_now" -eq 1 ]; then hpass=$((hpass+1)); else pass=$((pass+1)); fi
          printf 'ok   %s\n' "$*"; }
 bad()  { fail=$((fail+1))
@@ -328,6 +328,44 @@ def oracle(args):
             " ".join(args), p.returncode,
             (", stderr: " + err.splitlines()[0]) if err else ""))
     return p.stdout
+
+# ---- the ELF section header table, from both tools
+#
+# --sections is one of the four things the contract says this program prints
+# and nothing compared it to anything. The oracle is readelf -S -W, which the
+# sweeps in this file already use for their own purposes.
+#
+# Index, name and sh_size. The type and the flags are left out because readelf
+# renders them as names and letters (NOBITS, "WA") and we print the raw
+# numbers, so comparing them would need a table of binutils spellings on this
+# side, most of whose entries no fixture would reach. Said in the README
+# rather than guessed at.
+#
+# It disagreed on the first run: readelf has .bss at 8 bytes and we printed 0.
+# sh_size as declared and the bytes of the file a section occupies are
+# different numbers for SHT_NOBITS and for a truncated header, and --sections
+# was printing the second under the name of the first.
+def readelf_sections():
+    out = oracle(["-S", "-W"])
+    recs = []
+    for ln in out.splitlines():
+        m = re.match(r"\s*\[\s*(\d+)\]\s(.*?)\s+(\S+)\s+([0-9a-f]{16})"
+                     r"\s+([0-9a-f]+)\s+([0-9a-f]+)\s", ln)
+        if m:
+            recs.append("[%d] %s size=%d"
+                        % (int(m.group(1)), m.group(2), int(m.group(6), 16)))
+    return recs
+
+def mine_sections():
+    out, rc = run([dd, "--sections", elf])
+    recs = []
+    for ln in out.splitlines():
+        m = re.match(r"\s*\[\s*(\d+)\]\s+(.*?)\s*type=0x([0-9a-f]+)"
+                     r"\s+flags=0x([0-9a-f]+)\s+size=(\d+)\s*$", ln)
+        if m:
+            recs.append("[%d] %s size=%d"
+                        % (int(m.group(1)), m.group(2), int(m.group(5))))
+    return recs, rc
 
 # ---- readelf --debug-dump=info
 # binutils still prints the DWARF3-era short spellings for two tags. That is a
@@ -873,6 +911,8 @@ if not only_abbrev:
     rsubs, msubs = readelf_subs(), mine_subs()
     rtypes, mtypes = readelf_types(), mine_types()
     renums, menums = readelf_enums(), mine_enums()
+    rsecs = readelf_sections()
+    msecs, msrc = mine_sections()
 
 # Two empty lists are equal, so every comparison in this file needs a floor
 # beside it or "readelf said nothing" is indistinguishable from "readelf said
@@ -925,9 +965,9 @@ bad += floor("abbrev_nonempty", rabbrev, "abbrev declarations")
 # "ok g5 oracle_clean (0 readelf runs, exit 0, stderr empty)" on all eleven
 # inputs. The floors turned that run red, but this line is the one making the
 # claim about the authority and it was agreeing with nothing. 6 runs for a
-# full comparison -- abbrev, info four times, decodedline, rawline -- and 1
-# for the abbrev-only fixture.
-want_runs = 1 if only_abbrev else 7
+# full comparison -- abbrev, info four times, decodedline, rawline, -S -- and
+# 1 for the abbrev-only fixture.
+want_runs = 1 if only_abbrev else 8
 if oracle_faults:
     print("FAIL %s oracle_clean (%s)" % (name, "; ".join(oracle_faults[:3])))
     bad += 1
@@ -973,6 +1013,13 @@ bad += report("type_targets", rtypes, mtypes, "DW_AT_type edges")
 bad += floor("type_targets_nonempty", rtypes, "DW_AT_type references")
 bad += report("enum_values", renums, menums, "enumerated values")
 bad += floor("enum_values_nonempty", renums, "enumerated attribute values")
+if msrc != 0:
+    print("FAIL %s sections_exit (dbginfo --sections exited %d)" % (name, msrc))
+    bad += 1
+else:
+    print("ok   %s sections_exit" % name)
+bad += report("sections", rsecs, msecs, "section headers")
+bad += floor("sections_nonempty", rsecs, "section headers")
 print("agree %d" % agreements)
 sys.exit(1 if bad else 0)
 PY
@@ -1056,7 +1103,7 @@ for b in $bins $abbrev_only $hostbins $wild; do
 	# that produced NOTHING, so a cmp.py that stopped emitting four of its
 	# checks for one binary was invisible: the totals moved and nothing
 	# compared them to anything. The expected count is a literal here.
-	want=25
+	want=28
 	[ -n "$mode" ] && want=4
 	if [ "$((nok + nbad))" -eq "$want" ]; then
 		ok "$b check_count ($want, $ncmp of them against readelf)"
@@ -1722,13 +1769,17 @@ selfcheck() {   # selfcheck NAME MIN_FAILS REQUIRED_NAMES CMD...
 		   "$(echo $need | wc -w) named)"
 	fi
 }
-# The ten floors and the ten comparisons they sit beside, by name.
+# The eleven floors and the eleven comparisons they sit beside, by name.
+# sections_nonempty is deliberately not in FLOORS: every fixture here is a real
+# ELF with a section header table, so nothing available to this file can make
+# that floor fire. It is there against the oracle disappearing, not against two
+# empty lists agreeing, and it is unwatched. Said rather than counted.
 FLOORS="abbrev_nonempty cu_names_nonempty die_shape_nonempty \
 die_names_nonempty subprogram_pcs_nonempty line_rows_nonempty \
 line_stmt_nonempty line_headers_nonempty type_targets_nonempty \
 enum_values_nonempty"
 CMPS="abbrev cu_names die_shape die_names subprogram_pcs line_rows line_stmt \
-line_headers type_targets enum_values"
+line_headers type_targets enum_values sections"
 selfvictim="$work/g5"
 [ -f "$selfvictim" ] || selfvictim="$work/tiny"
 
@@ -1747,7 +1798,7 @@ fi
 # readelf has plenty to say about g5, so all six comparisons must disagree.
 printf '#!/bin/sh\nexit 0\n' > "$work/mute"
 chmod +x "$work/mute"
-selfcheck harness_report_fires 10 "$CMPS" \
+selfcheck harness_report_fires 11 "$CMPS" \
 	python3 "$work/cmp.py" "$selfvictim" selftest-mute "$work/mute"
 
 # The three exit-status checks, against a stand-in that prints nothing and
@@ -1757,8 +1808,8 @@ selfcheck harness_report_fires 10 "$CMPS" \
 # disagree and all three exit checks must object: nine.
 printf '#!/bin/sh\nexit 1\n' > "$work/dead"
 chmod +x "$work/dead"
-selfcheck harness_exit_checks_fire 14 \
-	"abbrev_exit info_exit line_exit line_headers_exit $CMPS" \
+selfcheck harness_exit_checks_fire 16 \
+	"abbrev_exit info_exit line_exit line_headers_exit sections_exit $CMPS" \
 	python3 "$work/cmp.py" "$selfvictim" selftest-dead "$work/dead"
 
 # oracle_clean, against a readelf that answers correctly and then dies. This
@@ -1818,17 +1869,17 @@ fi
 # The host counter had nothing reading it but the line that prints it, so the
 # arithmetic on that side of the split was ungated: `core total` watches `pass`
 # and would not notice host checks being counted nowhere at all. Each input
-# accounts for 26 checks, the comparator's 25 plus the `check_count` line
+# accounts for 29 checks, the comparator's 28 plus the `check_count` line
 # beside them, so the gate is on checks rather than on passes and an ordinary
 # disagreement with readelf does not fail it a second time. A clone with no
 # host inputs expects 0 of them, which is the case this has to stay quiet for.
 nhost=0
 for b in $host_list; do nhost=$((nhost+1)); done
-if [ "$((hpass + hfail))" -eq "$((nhost * 26))" ]; then
-	ok "host total ($nhost host inputs, $((nhost * 26)) checks)"
+if [ "$((hpass + hfail))" -eq "$((nhost * 29))" ]; then
+	ok "host total ($nhost host inputs, $((nhost * 29)) checks)"
 else
 	bad "host total: $nhost host inputs accounted for $((hpass + hfail))" \
-	    "checks, expected $((nhost * 26))"
+	    "checks, expected $((nhost * 29))"
 fi
 
 # What the headline is not. sqlr found 52 of its 194 "agreements with SQLite"
@@ -1844,11 +1895,11 @@ fi
 #
 # The host side is 9 per input rather than a literal, because all four host
 # inputs are real binaries and a clone has none of them.
-if [ "$agree" -eq 61 ] && [ "$hagree" -eq "$((nhost * 10))" ]; then
+if [ "$agree" -eq 67 ] && [ "$hagree" -eq "$((nhost * 11))" ]; then
 	ok "agreement count ($agree core, $hagree host)"
 else
 	bad "agreement count: $agree core and $hagree host checks compared a" \
-	    "fact against readelf, expected 61 and $((nhost * 10))"
+	    "fact against readelf, expected 67 and $((nhost * 11))"
 fi
 
 # Gate the two counters against each other. The literal above is the number

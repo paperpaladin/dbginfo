@@ -501,7 +501,8 @@ static const NameEnt forms[] = {
 typedef struct {
 	const char *name;
 	const uint8_t *data;
-	size_t size;
+	size_t size;		/* bytes of the FILE this section occupies */
+	uint64_t decl_size;	/* sh_size as the header declares it */
 	uint64_t flags;
 	uint32_t type;
 	int truncated;		/* header claims bytes the file does not contain */
@@ -696,6 +697,14 @@ static void elf_load(Elf *e, const char *path)
 			die("%s: truncated section header %" PRIu64, path, i);
 		e->sec[i].type = type;
 		e->sec[i].flags = flags;
+		/* sh_size as declared, which is not the same number as the
+		 * bytes of the file this section occupies: SHT_NOBITS has a
+		 * size and no file bytes, and a truncated header declares more
+		 * than the file holds. --sections printed the second number
+		 * under the name of the first, so .bss came out as size=0
+		 * against readelf's 8. Found the first time anything compared
+		 * this output with readelf's. */
+		e->sec[i].decl_size = size;
 		e->sec[i].data = NULL;
 		e->sec[i].size = 0;
 		e->sec[i].name = NULL;
@@ -2161,9 +2170,10 @@ static int dump_sections(Elf *e)
 {
 	printf("== sections (%zu) ==\n", e->nsec);
 	for (size_t i = 0; i < e->nsec; i++)
-		printf("  [%2zu] %-24s type=0x%-4x flags=0x%-4" PRIx64 " size=%zu\n",
+		printf("  [%2zu] %-24s type=0x%-4x flags=0x%-4" PRIx64 " size=%"
+		       PRIu64 "\n",
 		       i, e->sec[i].name ? e->sec[i].name : "(bad name)",
-		       e->sec[i].type, e->sec[i].flags, e->sec[i].size);
+		       e->sec[i].type, e->sec[i].flags, e->sec[i].decl_size);
 	return 1;
 }
 

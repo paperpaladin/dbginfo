@@ -585,6 +585,28 @@ Ranked, strongest first:
       diagnostic to refused, which is what readelf does with them.
       183 -> 185 core checks.
 
+- [x] Compare the ELF section header table against `readelf -S -W`
+      why: --sections is one of the four things the contract says this program
+      prints and nothing compared it to anything, while the oracle for it is
+      already invoked elsewhere in t/run.sh for the sweeps' own purposes.
+      That is the same gap DW_AT_type and the DIE tree's shape each turned out
+      to have.
+      done: and the two tools disagreed on the first run. readelf has .bss at
+      8 bytes and we printed 0: sh_size as declared and the bytes of the file
+      a section occupies are different numbers for SHT_NOBITS and for a
+      truncated header, and --sections printed the second under the name of
+      the first. Both are kept now and the declared one prints; reverting
+      fails sections on all ten inputs.
+      Index, name and sh_size are compared. The type and the flags are not:
+      readelf renders them as names and letters where we print raw numbers, so
+      comparing them would need a table of binutils spellings most of whose
+      entries no fixture would reach. The README says so.
+      sections_nonempty is the one floor harness_floors_fire does not name,
+      because every fixture here is a real ELF with a section table and
+      nothing available can make it fire; it guards against the oracle
+      disappearing and is unwatched. Said rather than counted.
+      185 -> 203 core checks, 61 -> 67 readelf comparisons, 104 -> 116 host.
+
 ### Milestone 2 - constructs we currently decline
 
 - [ ] Disassemble DWARF expressions in `DW_AT_location` / `DW_AT_frame_base`
