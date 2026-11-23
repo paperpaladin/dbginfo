@@ -75,7 +75,11 @@ Ranked, strongest first:
   `.debug_pubnames`. We print the index or section offset that points at them.
 - Disassembling DWARF expressions. `DW_AT_location` prints its bytes; readelf
   prints `DW_OP_addr: 4010`.
-- Rendering enumerated attribute values (`DW_AT_language = 29`, not `(C11)`).
+- Rendering enumerated attribute values other than the four Milestone 2
+  names: `DW_AT_accessibility`, `DW_AT_calling_convention`,
+  `DW_AT_decimal_sign`, `DW_AT_defaulted`, `DW_AT_endianity`,
+  `DW_AT_identifier_case`, `DW_AT_ordering` and `DW_AT_visibility` print the
+  number alone.
 - Being a library. It is a program that prints text.
 
 ## Commit sequence
@@ -544,10 +548,33 @@ Ranked, strongest first:
 - [ ] Disassemble DWARF expressions in `DW_AT_location` / `DW_AT_frame_base`
       why: raw bytes are honest but useless, and `DW_OP_addr`/`DW_OP_fbreg`
       cover the overwhelming majority of real operations.
-- [ ] Render enumerated attribute values (`DW_AT_language`, `DW_AT_encoding`,
+- [x] Render enumerated attribute values (`DW_AT_language`, `DW_AT_encoding`,
       `DW_AT_inline`, `DW_AT_virtuality`)
       why: cheap name tables, and it makes the dump readable without the spec
       open beside it.
+      done: and the number was not compared either, so the whole of
+      DW_AT_encoding was a value nothing looked at. dbginfo prints the spec's
+      identifier, DW_LANG_C11, because that is what it prints for every other
+      code; readelf prints prose. enum_values compares the pair (number,
+      identifier), and the fold from readelf's prose to the identifier is
+      keyed on the PROSE: dbginfo's table is never consulted on that side, so
+      a wrong entry in it fails rather than agreeing with itself. 0x1d
+      changed from C11 to C99 fails g5, g5opt, tiny and d64; removing the
+      encoding table fails eleven checks. Prose with no fold entry comes out
+      as UNFOLDED and says so instead of matching.
+      17 values are reached by this corpus and they are the only ones
+      verified; the rest of both tables are off the DWARF 5 lists, which the
+      README says.
+      The first run found the rendering in one branch and not the other. g++
+      writes DW_AT_inline as DW_FORM_implicit_const, which decodes to a
+      signed value and takes a different arm of print_val from gcc's
+      DW_FORM_data1, so the name appeared for gcc at -O2 and never for g++:
+      FAIL cpp5 enum_values, eight values where readelf had a name and we had
+      "-". A fix that did not travel as far as the next case label.
+      The required-construct list gains DW_AT_language, DW_AT_encoding and
+      DW_AT_inline, since an attribute name is collected now as well as a tag
+      and a form. 171 -> 183 core checks, 55 -> 61 readelf comparisons, 96 ->
+      104 from the host.
 - [ ] Expand `.debug_rnglists` / `.debug_ranges` for `DW_AT_ranges`
       why: optimised and inlined code has discontiguous address ranges, so
       `--O2` output today hides where a function actually lives.

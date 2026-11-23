@@ -1141,6 +1141,92 @@ static void print_block(const uint8_t *b, size_t n)
 		printf(" %02x", b[i]);
 }
 
+/* Enumerated attribute values. These four attributes hold a code out of a
+ * closed set, and we printed the number alone: DW_AT_language = 29 where
+ * readelf says "29 (C11)". The number is the fact and it is now compared
+ * against readelf as well, but a reader that prints 29 and nothing else
+ * leaves the spec open beside the dump for no reason.
+ *
+ * The names are the spec's own identifiers rather than readelf's prose,
+ * because that is what the rest of this program prints for a code: DW_TAG_,
+ * DW_AT_, DW_FORM_ all come out as identifiers. The harness folds readelf's
+ * prose onto these, keyed on the prose and not on the number, so a wrong
+ * entry here fails rather than agreeing with itself.
+ *
+ * Only the 17 values this corpus reaches are verified against readelf. The
+ * rest are off the DWARF 5 tables and unverified; a value readelf names and
+ * we do not, or name differently, turns the comparison red and prints both.
+ */
+static const NameEnt langs[] = {
+	{ 0x01, "DW_LANG_C89" }, { 0x02, "DW_LANG_C" },
+	{ 0x03, "DW_LANG_Ada83" }, { 0x04, "DW_LANG_C_plus_plus" },
+	{ 0x05, "DW_LANG_Cobol74" }, { 0x06, "DW_LANG_Cobol85" },
+	{ 0x07, "DW_LANG_Fortran77" }, { 0x08, "DW_LANG_Fortran90" },
+	{ 0x09, "DW_LANG_Pascal83" }, { 0x0a, "DW_LANG_Modula2" },
+	{ 0x0b, "DW_LANG_Java" }, { 0x0c, "DW_LANG_C99" },
+	{ 0x0d, "DW_LANG_Ada95" }, { 0x0e, "DW_LANG_Fortran95" },
+	{ 0x0f, "DW_LANG_PLI" }, { 0x10, "DW_LANG_ObjC" },
+	{ 0x11, "DW_LANG_ObjC_plus_plus" }, { 0x12, "DW_LANG_UPC" },
+	{ 0x13, "DW_LANG_D" }, { 0x14, "DW_LANG_Python" },
+	{ 0x15, "DW_LANG_OpenCL" }, { 0x16, "DW_LANG_Go" },
+	{ 0x17, "DW_LANG_Modula3" }, { 0x18, "DW_LANG_Haskell" },
+	{ 0x19, "DW_LANG_C_plus_plus_03" }, { 0x1a, "DW_LANG_C_plus_plus_11" },
+	{ 0x1b, "DW_LANG_OCaml" }, { 0x1c, "DW_LANG_Rust" },
+	{ 0x1d, "DW_LANG_C11" }, { 0x1e, "DW_LANG_Swift" },
+	{ 0x1f, "DW_LANG_Julia" }, { 0x20, "DW_LANG_Dylan" },
+	{ 0x21, "DW_LANG_C_plus_plus_14" }, { 0x22, "DW_LANG_Fortran03" },
+	{ 0x23, "DW_LANG_Fortran08" }, { 0x24, "DW_LANG_RenderScript" },
+	{ 0x25, "DW_LANG_BLISS" }, { 0x26, "DW_LANG_Kotlin" },
+	{ 0x27, "DW_LANG_Zig" }, { 0x28, "DW_LANG_Crystal" },
+	{ 0x29, "DW_LANG_C_plus_plus_17" }, { 0x2a, "DW_LANG_C_plus_plus_20" },
+	{ 0x2b, "DW_LANG_C17" }, { 0x2c, "DW_LANG_Fortran18" },
+	{ 0x2d, "DW_LANG_Ada2005" }, { 0x2e, "DW_LANG_Ada2012" },
+};
+static const NameEnt encodings[] = {
+	{ 0x01, "DW_ATE_address" }, { 0x02, "DW_ATE_boolean" },
+	{ 0x03, "DW_ATE_complex_float" }, { 0x04, "DW_ATE_float" },
+	{ 0x05, "DW_ATE_signed" }, { 0x06, "DW_ATE_signed_char" },
+	{ 0x07, "DW_ATE_unsigned" }, { 0x08, "DW_ATE_unsigned_char" },
+	{ 0x09, "DW_ATE_imaginary_float" }, { 0x0a, "DW_ATE_packed_decimal" },
+	{ 0x0b, "DW_ATE_numeric_string" }, { 0x0c, "DW_ATE_edited" },
+	{ 0x0d, "DW_ATE_signed_fixed" }, { 0x0e, "DW_ATE_unsigned_fixed" },
+	{ 0x0f, "DW_ATE_decimal_float" }, { 0x10, "DW_ATE_UTF" },
+	{ 0x11, "DW_ATE_UCS" }, { 0x12, "DW_ATE_ASCII" },
+};
+static const NameEnt inlines[] = {
+	{ 0, "DW_INL_not_inlined" }, { 1, "DW_INL_inlined" },
+	{ 2, "DW_INL_declared_not_inlined" },
+	{ 3, "DW_INL_declared_inlined" },
+};
+static const NameEnt virtualities[] = {
+	{ 0, "DW_VIRTUALITY_none" }, { 1, "DW_VIRTUALITY_virtual" },
+	{ 2, "DW_VIRTUALITY_pure_virtual" },
+};
+
+/* NULL when the attribute is not one of the four, or when the value is
+ * outside the table: the number then prints alone, as it did before. */
+static const char *enum_name(uint64_t at, uint64_t val)
+{
+	const NameEnt *t = NULL;
+	size_t n = 0;
+	switch (at) {
+	case DW_AT_language: t = langs; n = sizeof langs / sizeof *langs; break;
+	case DW_AT_encoding:
+		t = encodings; n = sizeof encodings / sizeof *encodings; break;
+	case DW_AT_inline:
+		t = inlines; n = sizeof inlines / sizeof *inlines; break;
+	case DW_AT_virtuality:
+		t = virtualities;
+		n = sizeof virtualities / sizeof *virtualities;
+		break;
+	default: return NULL;
+	}
+	for (size_t i = 0; i < n; i++)
+		if (t[i].code == val)
+			return t[i].name;
+	return NULL;
+}
+
 static void print_val(const Val *v, uint64_t at)
 {
 	switch (v->kind) {
@@ -1155,6 +1241,17 @@ static void print_val(const Val *v, uint64_t at)
 		break;
 	case V_S:
 		printf("%" PRId64, v->s);
+		/* g++ writes DW_AT_inline as DW_FORM_implicit_const, which
+		 * lands here and not in V_U, so naming the value in one branch
+		 * named it for gcc at -O2 and not for g++ at all. The oracle
+		 * said so on the first run: FAIL cpp5 enum_values, eight
+		 * DW_AT_inline values where readelf had a name and we had "-".
+		 */
+		if (v->s >= 0) {
+			const char *en = enum_name(at, (uint64_t)v->s);
+			if (en)
+				printf(" (%s)", en);
+		}
 		break;
 	case V_UNRES: {
 		char sb[64];
@@ -1176,6 +1273,11 @@ static void print_val(const Val *v, uint64_t at)
 			printf("0x%" PRIx64, v->u);
 		else
 			printf("%" PRIu64, v->u);
+		{
+			const char *en = enum_name(at, v->u);
+			if (en)
+				printf(" (%s)", en);
+		}
 		break;
 	}
 }

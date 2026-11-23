@@ -46,7 +46,7 @@ host_now=0        # set while a host-dependent input is being checked
 # mute tool, plus the host and agreement totals, plus this check itself. If a host input's passes ever leak
 # into the core counter, or a check is added to a core fixture without the
 # arithmetic being redone, this goes red.
-core_expected=171
+core_expected=183
 ok()   { if [ "$host_now" -eq 1 ]; then hpass=$((hpass+1)); else pass=$((pass+1)); fi
          printf 'ok   %s\n' "$*"; }
 bad()  { fail=$((fail+1))
@@ -521,6 +521,99 @@ def mine_types():
     out, _ = run([dd, "--info", elf])
     return type_edges(out, MY_DIE_OFF, MY_ATTR, strip_ours)
 
+# ---- enumerated attribute values
+#
+# Four attributes hold a code out of a closed set, and readelf prints both the
+# number and a name for it: "DW_AT_language : 29 (C11)". dbginfo printed the
+# number alone until this landed, and nothing compared the number either, so
+# the whole of DW_AT_encoding was unchecked.
+#
+# dbginfo prints the spec's identifier, DW_LANG_C11, because that is what it
+# prints for every other code. readelf prints prose. The fold below is keyed on
+# the PROSE and not on the number, which is the point: a wrong number-to-name
+# entry in dbginfo.c cannot satisfy it by agreeing with itself, because this
+# side never sees dbginfo's table. Prose with no entry here comes out as
+# UNFOLDED and fails loudly rather than matching, and a value readelf cannot
+# name itself ("Unknown: 0x...") compares as "-" against our bare number.
+#
+# 17 values are reached by this corpus; the entries beyond them are from the
+# DWARF 5 tables and unverified, on both sides.
+ENUM_ATTRS = ("DW_AT_language", "DW_AT_encoding", "DW_AT_inline",
+              "DW_AT_virtuality")
+PROSE = {
+    ("DW_AT_language", "ANSI C"): "DW_LANG_C89",
+    ("DW_AT_language", "C"): "DW_LANG_C",
+    ("DW_AT_language", "C++"): "DW_LANG_C_plus_plus",
+    ("DW_AT_language", "ANSI C99"): "DW_LANG_C99",
+    ("DW_AT_language", "C11"): "DW_LANG_C11",
+    ("DW_AT_language", "C17"): "DW_LANG_C17",
+    ("DW_AT_language", "C++11"): "DW_LANG_C_plus_plus_11",
+    ("DW_AT_language", "C++14"): "DW_LANG_C_plus_plus_14",
+    ("DW_AT_language", "C++17"): "DW_LANG_C_plus_plus_17",
+    ("DW_AT_language", "C++20"): "DW_LANG_C_plus_plus_20",
+    ("DW_AT_language", "Go"): "DW_LANG_Go",
+    ("DW_AT_language", "Rust"): "DW_LANG_Rust",
+    ("DW_AT_encoding", "address"): "DW_ATE_address",
+    ("DW_AT_encoding", "boolean"): "DW_ATE_boolean",
+    ("DW_AT_encoding", "complex float"): "DW_ATE_complex_float",
+    ("DW_AT_encoding", "float"): "DW_ATE_float",
+    ("DW_AT_encoding", "signed"): "DW_ATE_signed",
+    ("DW_AT_encoding", "signed char"): "DW_ATE_signed_char",
+    ("DW_AT_encoding", "unsigned"): "DW_ATE_unsigned",
+    ("DW_AT_encoding", "unsigned char"): "DW_ATE_unsigned_char",
+    ("DW_AT_encoding", "decimal float"): "DW_ATE_decimal_float",
+    ("DW_AT_encoding", "unicode string"): "DW_ATE_UTF",
+    ("DW_AT_inline", "not inlined"): "DW_INL_not_inlined",
+    ("DW_AT_inline", "inlined"): "DW_INL_inlined",
+    ("DW_AT_inline", "declared as inline but ignored"):
+        "DW_INL_declared_not_inlined",
+    ("DW_AT_inline", "declared as inline and inlined"):
+        "DW_INL_declared_inlined",
+    ("DW_AT_virtuality", "none"): "DW_VIRTUALITY_none",
+    ("DW_AT_virtuality", "virtual"): "DW_VIRTUALITY_virtual",
+    ("DW_AT_virtuality", "pure virtual"): "DW_VIRTUALITY_pure_virtual",
+}
+
+def fold_prose(at, v):
+    m = re.match(r"(0x[0-9a-f]+|\d+)\s*(?:\((.*)\))?$", v)
+    if not m:
+        return "UNPARSED " + v
+    num = int(m.group(1), 0)
+    prose = m.group(2)
+    if prose is None or prose.startswith(("Unknown", "User")):
+        return "%d -" % num
+    nm = PROSE.get((at, prose))
+    return "%d %s" % (num, nm if nm else "UNFOLDED:" + prose)
+
+def fold_ours(at, v):
+    m = re.match(r"(0x[0-9a-f]+|\d+)(?: \((\S+)\))?$", v)
+    if not m:
+        return "UNPARSED " + v
+    return "%d %s" % (int(m.group(1), 0), m.group(2) or "-")
+
+def enum_vals(text, die_re, attr_re, unquote, fold):
+    out = []
+    tag = None
+    for ln in text.splitlines():
+        m = re.match(die_re, ln)
+        if m:
+            tag = TAG_ALIAS.get(m.group(1), m.group(1))
+            continue
+        m = re.match(attr_re, ln)
+        if m and tag and m.group(1) in ENUM_ATTRS:
+            out.append("%s %s %s"
+                       % (tag, m.group(1), fold(m.group(1),
+                                                unquote(m.group(2)))))
+    return sorted(out)
+
+def readelf_enums():
+    return enum_vals(oracle(["--debug-dump=info"]), RE_DIE, RE_ATTR,
+                     strip_readelf, fold_prose)
+
+def mine_enums():
+    out, _ = run([dd, "--info", elf])
+    return enum_vals(out, MY_DIE, MY_ATTR, strip_ours, fold_ours)
+
 # ---- the abbreviation tables, from both tools
 #
 # Every other check in this file reads .debug_abbrev indirectly: a tag or a
@@ -779,6 +872,7 @@ if not only_abbrev:
     mhdr, mhrc = mine_linehdr()
     rsubs, msubs = readelf_subs(), mine_subs()
     rtypes, mtypes = readelf_types(), mine_types()
+    renums, menums = readelf_enums(), mine_enums()
 
 # Two empty lists are equal, so every comparison in this file needs a floor
 # beside it or "readelf said nothing" is indistinguishable from "readelf said
@@ -809,6 +903,9 @@ if not only_abbrev:
         parts = rec.split()
         if len(parts) >= 2 and parts[0].startswith("DW_AT_") \
            and parts[1].startswith("DW_FORM_"):
+            # The attribute name as well as the form, so a construct that is
+            # an attribute rather than a tag or a form can be required too.
+            seen.add(parts[0])
             # DW_FORM_implicit_const carries its value, so the record reads
             # "DW_FORM_implicit_const: 1" and the colon is part of the token.
             seen.add(parts[1].rstrip(":"))
@@ -828,9 +925,9 @@ bad += floor("abbrev_nonempty", rabbrev, "abbrev declarations")
 # "ok g5 oracle_clean (0 readelf runs, exit 0, stderr empty)" on all eleven
 # inputs. The floors turned that run red, but this line is the one making the
 # claim about the authority and it was agreeing with nothing. 6 runs for a
-# full comparison -- abbrev, info three times, decodedline, rawline -- and 1
+# full comparison -- abbrev, info four times, decodedline, rawline -- and 1
 # for the abbrev-only fixture.
-want_runs = 1 if only_abbrev else 6
+want_runs = 1 if only_abbrev else 7
 if oracle_faults:
     print("FAIL %s oracle_clean (%s)" % (name, "; ".join(oracle_faults[:3])))
     bad += 1
@@ -874,6 +971,8 @@ bad += report("line_headers", rhdr, mhdr, "table entries")
 bad += floor("line_headers_nonempty", rhdr, "directory or file entries")
 bad += report("type_targets", rtypes, mtypes, "DW_AT_type edges")
 bad += floor("type_targets_nonempty", rtypes, "DW_AT_type references")
+bad += report("enum_values", renums, menums, "enumerated values")
+bad += floor("enum_values_nonempty", renums, "enumerated attribute values")
 print("agree %d" % agreements)
 sys.exit(1 if bad else 0)
 PY
@@ -957,7 +1056,7 @@ for b in $bins $abbrev_only $hostbins $wild; do
 	# that produced NOTHING, so a cmp.py that stopped emitting four of its
 	# checks for one binary was invisible: the totals moved and nothing
 	# compared them to anything. The expected count is a literal here.
-	want=23
+	want=25
 	[ -n "$mode" ] && want=4
 	if [ "$((nok + nbad))" -eq "$want" ]; then
 		ok "$b check_count ($want, $ncmp of them against readelf)"
@@ -1008,7 +1107,8 @@ done
 # denominator cannot report a discrepancy: that is how jrnl's duplicated
 # requirement was counted twice and read as one more check. The duplicate is
 # checked for directly as well.
-REQUIRED="DW_TAG_compile_unit DW_TAG_structure_type DW_TAG_member \
+REQUIRED="DW_AT_language DW_AT_encoding DW_AT_inline \
+DW_TAG_compile_unit DW_TAG_structure_type DW_TAG_member \
 DW_TAG_base_type DW_TAG_pointer_type DW_TAG_const_type DW_TAG_typedef \
 DW_TAG_enumeration_type DW_TAG_enumerator DW_TAG_union_type \
 DW_TAG_array_type DW_TAG_subrange_type DW_TAG_subprogram \
@@ -1564,12 +1664,13 @@ selfcheck() {   # selfcheck NAME MIN_FAILS REQUIRED_NAMES CMD...
 		   "$(echo $need | wc -w) named)"
 	fi
 }
-# The nine floors and the nine comparisons they sit beside, by name.
+# The ten floors and the ten comparisons they sit beside, by name.
 FLOORS="abbrev_nonempty cu_names_nonempty die_shape_nonempty \
 die_names_nonempty subprogram_pcs_nonempty line_rows_nonempty \
-line_stmt_nonempty line_headers_nonempty type_targets_nonempty"
+line_stmt_nonempty line_headers_nonempty type_targets_nonempty \
+enum_values_nonempty"
 CMPS="abbrev cu_names die_shape die_names subprogram_pcs line_rows line_stmt \
-line_headers type_targets"
+line_headers type_targets enum_values"
 selfvictim="$work/g5"
 [ -f "$selfvictim" ] || selfvictim="$work/tiny"
 
@@ -1578,7 +1679,7 @@ selfvictim="$work/g5"
 # about an empty set: six of the eleven checks passed before the floors
 # existed. All nine floors plus the three exit checks must object.
 if [ -f "$work/nodebug" ]; then
-	selfcheck harness_floors_fire 9 "$FLOORS" \
+	selfcheck harness_floors_fire 10 "$FLOORS" \
 		python3 "$work/cmp.py" "$work/nodebug" selftest-nodebug "$DD"
 else
 	bad "harness_floors_fire: no nodebug fixture to run it against"
@@ -1588,7 +1689,7 @@ fi
 # readelf has plenty to say about g5, so all six comparisons must disagree.
 printf '#!/bin/sh\nexit 0\n' > "$work/mute"
 chmod +x "$work/mute"
-selfcheck harness_report_fires 9 "$CMPS" \
+selfcheck harness_report_fires 10 "$CMPS" \
 	python3 "$work/cmp.py" "$selfvictim" selftest-mute "$work/mute"
 
 # The three exit-status checks, against a stand-in that prints nothing and
@@ -1598,7 +1699,7 @@ selfcheck harness_report_fires 9 "$CMPS" \
 # disagree and all three exit checks must object: nine.
 printf '#!/bin/sh\nexit 1\n' > "$work/dead"
 chmod +x "$work/dead"
-selfcheck harness_exit_checks_fire 13 \
+selfcheck harness_exit_checks_fire 14 \
 	"abbrev_exit info_exit line_exit line_headers_exit $CMPS" \
 	python3 "$work/cmp.py" "$selfvictim" selftest-dead "$work/dead"
 
@@ -1659,17 +1760,17 @@ fi
 # The host counter had nothing reading it but the line that prints it, so the
 # arithmetic on that side of the split was ungated: `core total` watches `pass`
 # and would not notice host checks being counted nowhere at all. Each input
-# accounts for 24 checks, the comparator's 23 plus the `check_count` line
+# accounts for 26 checks, the comparator's 25 plus the `check_count` line
 # beside them, so the gate is on checks rather than on passes and an ordinary
 # disagreement with readelf does not fail it a second time. A clone with no
 # host inputs expects 0 of them, which is the case this has to stay quiet for.
 nhost=0
 for b in $host_list; do nhost=$((nhost+1)); done
-if [ "$((hpass + hfail))" -eq "$((nhost * 24))" ]; then
-	ok "host total ($nhost host inputs, $((nhost * 24)) checks)"
+if [ "$((hpass + hfail))" -eq "$((nhost * 26))" ]; then
+	ok "host total ($nhost host inputs, $((nhost * 26)) checks)"
 else
 	bad "host total: $nhost host inputs accounted for $((hpass + hfail))" \
-	    "checks, expected $((nhost * 24))"
+	    "checks, expected $((nhost * 26))"
 fi
 
 # What the headline is not. sqlr found 52 of its 194 "agreements with SQLite"
@@ -1685,11 +1786,11 @@ fi
 #
 # The host side is 9 per input rather than a literal, because all four host
 # inputs are real binaries and a clone has none of them.
-if [ "$agree" -eq 55 ] && [ "$hagree" -eq "$((nhost * 9))" ]; then
+if [ "$agree" -eq 61 ] && [ "$hagree" -eq "$((nhost * 10))" ]; then
 	ok "agreement count ($agree core, $hagree host)"
 else
 	bad "agreement count: $agree core and $hagree host checks compared a" \
-	    "fact against readelf, expected 55 and $((nhost * 9))"
+	    "fact against readelf, expected 61 and $((nhost * 10))"
 fi
 
 # Gate the two counters against each other. The literal above is the number

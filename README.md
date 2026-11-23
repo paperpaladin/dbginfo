@@ -16,7 +16,7 @@ $ gcc -g -O0 -o hello hello.c && dbginfo --info hello | head -12
 CU @0x0 len=0x9a version=5 unit_type=DW_UT_compile abbrev_off=0x0 addr_size=8 dwarf32
 <0><0xc> DW_TAG_compile_unit (abbrev 2) [children]
     DW_AT_producer = "GNU C17 14.2.0 -mtune=generic -march=x86-64 -g -O0 -fasynchronous-unwind-tables"
-    DW_AT_language = 29
+    DW_AT_language = 29 (DW_LANG_C11)
     DW_AT_name = "hello.c"
     DW_AT_comp_dir = "/tmp"
     DW_AT_low_pc = 0x1129
@@ -198,6 +198,7 @@ ok   g5 die_names (42 named DIEs)
 ok   g5 line_rows (42 rows)
 ok   g5 line_stmt (40 rows)
 ok   g5 type_targets (36 DW_AT_type edges)
+ok   g5 enum_values (12 enumerated values)
 ok   g4 info_exit
 ok   g4 line_exit
 ok   g4 cu_names (2 CUs)
@@ -272,31 +273,31 @@ ok   shrink accepts classified (216 accepted, readelf objects to 143 of them, ea
 ok   non-ELF and missing-debug-info inputs all refuse, exit 1 (6 inputs)
 ok   basesyn oracle (readelf warns about the duplicate base and resolves 3 indexed names)
 ok   basesyn names (beta beta beta , both tools exit 0)
-ok   harness_floors_fire (13 FAIL, exit 1, at least 9, 9 named)
-ok   harness_report_fires (9 FAIL, exit 1, at least 9, 9 named)
-ok   harness_exit_checks_fire (13 FAIL, exit 1, at least 13, 13 named)
+ok   harness_floors_fire (14 FAIL, exit 1, at least 10, 10 named)
+ok   harness_report_fires (10 FAIL, exit 1, at least 10, 10 named)
+ok   harness_exit_checks_fire (14 FAIL, exit 1, at least 14, 14 named)
 ok   harness_oracle_fires (1 FAIL, exit 1, at least 1, 1 named)
 ok   directory argument errors cleanly
-ok   self_run_goes_red (against a mute tool: 104 passed, 102 failed, exit 1)
-ok   host total (4 host inputs, 96 checks)
-ok   agreement count (55 core, 36 host)
-ok   required constructs (31 of 31 reached by the fixtures built here)
-ok   core total (171 checks from inputs built here)
+ok   self_run_goes_red (against a mute tool: 110 passed, 112 failed, exit 1)
+ok   host total (4 host inputs, 104 checks)
+ok   agreement count (61 core, 40 host)
+ok   required constructs (34 of 34 reached by the fixtures built here)
+ok   core total (183 checks from inputs built here)
 
-plus 96 passed from inputs this machine happens to have: d64 cpp5 c5 wild
-of which 55 and 36 compare a fact against readelf; the rest read one
+plus 104 passed from inputs this machine happens to have: d64 cpp5 c5 wild
+of which 61 and 40 compare a fact against readelf; the rest read one
 tool alone, sweep for crashes, or check this file
-171 passed, 0 failed
+183 passed, 0 failed
 ```
 
-Two numbers, and which one is which matters more than either. 267 checks ran.
-171 of them come from inputs this file builds from source, and that is the
+Two numbers, and which one is which matters more than either. 287 checks ran.
+183 of them come from inputs this file builds from source, and that is the
 headline, because it is the figure a fresh clone reproduces on any machine
-with gcc. The other 96 come from four inputs that are host state: `-gdwarf64`
+with gcc. The other 104 come from four inputs that are host state: `-gdwarf64`
 needs gcc 11, `cpp5` needs g++, `c5` needs clang, and `wild` is whatever
 third-party binary with debug info the machine happens to ship. Each of the
 four prints a `SKIP` naming what went untested when it is absent, and the
-`plus` line is printed whether the host contributed 96 or 0.
+`plus` line is printed whether the host contributed 104 or 0.
 
 It used to be one number. On a machine with only gcc, the same suite printed
 `105 passed, 0 failed` against this machine's 169, measured by forcing the
@@ -306,11 +307,11 @@ arriving with the host, which is what `classv` and `zstdf` were each found
 doing.
 
 Re-measured on a fresh clone with the four conditions forced false, after the
-figures moved: `171 passed, 0 failed`, the same headline as here, with
+figures moved: `183 passed, 0 failed`, the same headline as here, with
 `host total (0 host inputs, 0 checks)`, a `plus` line reading 0, and four
 `SKIP` lines naming 64-bit DWARF, templates and `DW_AT_specification`,
 `DW_FORM_strx`/`addrx` with the `str_offsets_base` prescan, and the
-third-party producer. A clone with all four present prints the 171 and 96 in
+third-party producer. A clone with all four present prints the 183 and 104 in
 the transcript above. `core total` gates the two counters against each other against a
 literal written beside them in `t/run.sh`: deleting the line that routes a
 host input's passes into the host counter gives `FAIL core total: counted 238,
@@ -321,23 +322,23 @@ the host counter except the line that prints it, so `core total`, which
 watches the core counter, could not see host checks being counted in neither
 column. Deleting the increment that routes them left `118 passed, 0 failed`
 with 64 checks accounted for nowhere and the `plus` line quietly reading 4.
-The gate counts checks rather than passes, 24 per input, so an ordinary
+The gate counts checks rather than passes, 26 per input, so an ordinary
 disagreement with readelf does not fail it a second time; the same mutation
 now gives `FAIL host total: 4 host inputs accounted for 4 checks, expected
 88`, measured when the host contributed 88. On a clone with no g++, no clang, no gcc 11 and no third-party binary it
 expects 0 of them and says so.
 
-A third number says what the headline is not. Of the 171 core checks, 55 put
-a fact dbginfo printed beside the same fact from readelf: nine comparisons on
+A third number says what the headline is not. Of the 183 core checks, 61 put
+a fact dbginfo printed beside the same fact from readelf: ten comparisons on
 each of the six fixtures built here, plus the one `abbrevsyn` can make. The
-other 116 read readelf alone (the nine floors, `oracle_clean` and the
+other 122 read readelf alone (the ten floors, `oracle_clean` and the
 required-construct list), or dbginfo
 alone (its four exit statuses and the three sweeps), or both without comparing
 a fact (the shrink-accept classification, which asks readelf whether it
 objects to the same mutant, and the nested-base pair), or neither
 (`check_count`, the two totals, and this file running itself against a mute
 tool). Every one of them can fail and several have, but none of them is an
-agreement with readelf, and `171 passed` should not be read as 171 of those.
+agreement with readelf, and `183 passed` should not be read as 183 of those.
 `sqlr` is where this question comes from: 52 of its 194 "agreements with
 SQLite" turned out never to invoke the program under test at all.
 
@@ -368,7 +369,7 @@ total fall by 14. With the six named, the same mutation gives `FAIL
 harness_floors_fire: no FAIL from die_names_nonempty line_rows_nonempty
 line_stmt_nonempty`.
 
-Each per-binary block is also counted against a literal, 23 checks for a real
+Each per-binary block is also counted against a literal, 25 checks for a real
 binary and 4 for the abbrev-only fixture, with the number of those that are
 readelf comparisons printed beside it. The guard that was there before only
 noticed a comparator run that produced *nothing*, so one that quietly stopped
@@ -405,21 +406,21 @@ suite at `167 passed, 0 failed`, measured: the number of fixtures is gated
 three ways and their content was not gated at all. That is `zstdf`'s four
 Huffman depths and `jrnl`'s construct list in a different format.
 
-`required constructs` is a list of 31 names written down in `t/run.sh`: the
-tags and forms the fixture sources were written to reach, each of which must
+`required constructs` is a list of 34 names written down in `t/run.sh`: the
+tags, forms and enumerated attributes the fixture sources were written to reach, each of which must
 appear in readelf's own dump of some fixture this file builds. Both sides come
 off readelf, the tags from its DIE dump and the forms from its abbrev dump,
 because a requirement read off the subject's output is satisfied by
 construction, which is how 45 of `zstdf`'s 128 turned out to be tautologies.
 The host inputs are excluded on purpose: coverage arriving with `clang` or
 with whatever Go binary the machine ships is the defect with an extra step.
-The reduced `main.c` now gives `FAIL required constructs: 8 of 31 are in no
+The reduced `main.c` now gives `FAIL required constructs: 8 of 34 are in no
 fixture built here, by readelf's own dump: DW_TAG_const_type DW_TAG_typedef
 DW_TAG_enumeration_type ...`. The denominator counts the entries in the list
 rather than the names that matched, and the list is checked for a repeated
 name, because a total that is also its own denominator cannot report a
 discrepancy: adding a second `DW_TAG_member` gives `FAIL required constructs:
-the list names 32 entries and only 31 distinct ones`.
+the list names 35 entries and only 34 distinct ones`.
 
 The DIE tree's shape was the second thing printed and unchecked, and it was a
 rule applied one level below where it belongs. `die_names` compares a multiset
@@ -440,6 +441,34 @@ every `DW_TAG_lexical_block` fails `die_shape` on nine inputs and
 attribute list. readelf writes the null DIE closing each level as
 `Abbrev Number: 0` with no tag and we do not print it at all; it says nothing
 the depth sequence does not, so both sides skip it.
+
+Four attributes hold a code out of a closed set, and until now dbginfo printed
+the number alone where readelf prints `29 (C11)`. Rendering them was a non-goal
+and is now done for `DW_AT_language`, `DW_AT_encoding`, `DW_AT_inline` and
+`DW_AT_virtuality`. The number was not compared either, so the whole of
+`DW_AT_encoding` was a value nothing looked at.
+
+dbginfo prints the spec's identifier, `DW_LANG_C11`, because identifiers are
+what it prints for every other code; readelf prints prose. `enum_values`
+compares the pair (number, identifier) and the fold from readelf's prose to the
+identifier is keyed on the prose, not on the number. That is the whole point of
+keying it that way: dbginfo's own table is never consulted on this side, so a
+wrong entry in it fails instead of agreeing with itself. Changing `0x1d` from
+`DW_LANG_C11` to `DW_LANG_C99` fails `g5`, `g5opt`, `tiny` and `d64`, and
+removing the encoding table altogether fails eleven checks. Prose with no fold
+entry comes out as `UNFOLDED:` and the comparison says so rather than matching;
+a value readelf cannot name itself compares as `-` against our bare number.
+
+17 values are reached by this corpus and are the only ones verified. The rest
+of both tables are off the DWARF 5 lists and unverified, and a producer that
+emits one is a red run naming the value rather than a quiet guess.
+
+The first run of it found the rendering in one branch and not the other. g++
+writes `DW_AT_inline` as `DW_FORM_implicit_const`, which decodes to a signed
+value and takes a different arm of `print_val` from the unsigned one gcc's
+`DW_FORM_data1` takes, so the name appeared for gcc at `-O2` and never for g++:
+`FAIL cpp5 enum_values`, eight values where readelf had a name and dbginfo had
+`-`. A fix that did not travel as far as the next case label.
 
 Nothing here is checked against itself. That was audited rather than assumed,
 after `derx` found three stdin assertions comparing `derx` with `derx` and
@@ -589,7 +618,7 @@ unit plus one, two and three bytes, read out of the section itself, and the
 same revert gives `FAIL shrink accepts: 9 of the 225 accepted mutants dropped
 something readelf objects to, with nothing in our output naming it`.
 
-The block above shows 91 of the 267 `ok` lines the suite prints, and only its
+The block above shows 92 of the 287 `ok` lines the suite prints, and only its
 total line and the lines it does show are current. The 20 missing from it
 first were the `subprogram_pcs` and `subprogram_pcs_nonempty` pairs, one of
 each per fixture; the 33 after that were the `abbrev_exit`, `abbrev` and
@@ -730,8 +759,13 @@ What does not work.
 - DWARF expressions are not disassembled. `DW_AT_location` prints
   `9 byte block: 03 10 40 00 ...` where readelf prints `(DW_OP_addr: 4010)`.
   Honest, but less useful.
-- Enumerated attribute values are printed as numbers. `DW_AT_language = 29`,
-  not `(C11)`; likewise `DW_AT_encoding`, `DW_AT_inline`, `DW_AT_virtuality`.
+- Enumerated attribute values are named for `DW_AT_language`,
+  `DW_AT_encoding`, `DW_AT_inline` and `DW_AT_virtuality` and for nothing
+  else, so `DW_AT_accessibility`, `DW_AT_calling_convention`,
+  `DW_AT_defaulted`, `DW_AT_endianity`, `DW_AT_identifier_case`,
+  `DW_AT_ordering` and `DW_AT_visibility` still print the number alone. Of
+  the four, only the 17 values this corpus reaches are verified against
+  readelf; the other entries are off the DWARF 5 tables.
 - Location and range lists are not expanded. `DW_FORM_loclistx`,
   `DW_FORM_rnglistx`, `DW_AT_ranges` and `DW_AT_location` section offsets print
   the index or offset; `.debug_loclists`, `.debug_rnglists`, `.debug_loc` and
