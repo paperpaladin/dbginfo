@@ -698,12 +698,13 @@ four floors; then 11 for `check_count` per binary; the last 30 are
 `line_headers`, `line_headers_nonempty` and `line_headers_exit`, one of each
 per fixture. Said here instead of quietly regenerated, because the gap is the
 useful fact: a transcript is evidence only for as long as someone re-pastes
-it, and ten fixtures times twenty-two checks, plus five for `abbrevsyn`, plus
-four for the two nested-base fixtures, plus six robustness checks, plus four harness self-checks, plus the self-run against a
-mute tool, plus the two totals and the agreement count, is the arithmetic a
-reader should be able to do.
+it, and ten fixtures times twenty-nine checks, plus five for `abbrevsyn`, plus
+four for the two nested-base fixtures, plus two for `shdrbomb`, plus nine
+robustness checks, plus the required-construct list, plus four harness
+self-checks, plus the self-run against a mute tool, plus the two totals and
+the agreement count, is the arithmetic a reader should be able to do.
 
-`make test-asan` reruns all 243 under `-fsanitize=address,undefined` (also
+`make test-asan` reruns all 319 under `-fsanitize=address,undefined` (also
 clean), with `-DDBGINFO_SECTION_COPY` so that every section boundary in that
 run is an allocation boundary. `ASAN_OPTIONS=exitcode=42` is load-bearing there: ASan's default exit
 status on a report is 1, also our own "malformed input" status, so
@@ -724,7 +725,7 @@ the probe's own `printf` - and exit 0. With one `realloc` down to `len` after
 the read loop the same read is a `heap-buffer-overflow`, `READ of size 1`,
 `0 bytes after 16928-byte region`, exit 42.
 
-`make overread` is that probe as a gate, counted separately from the 243
+`make overread` is that probe as a gate, counted separately from the 319
 because it is a claim about the sanitizer rather than about DWARF. It is run
 by `make test`. Deleting the `realloc` turns it red and leaves the oracle
 suite reporting its full total, which is the point: nothing else in
@@ -743,7 +744,7 @@ every section length comes out of the file.
 exactly its own size after the section names are resolved, and the same plant
 is then `heap-buffer-overflow`, `READ of size 1`, `0 bytes after 35611-byte
 region`. Output is byte-identical both ways. `dbginfo-asan` is built with the
-flag, so `make test-asan` runs all 243 checks with section boundaries the
+flag, so `make test-asan` runs all 319 checks with section boundaries the
 sanitizer can see, and `make secread` is the gate, run by `make test`: it
 compiles the plant with the copy and fails unless the report arrives. Without
 the copy that gate cannot pass, which is the measurement rather than a
