@@ -612,6 +612,27 @@ Ranked, strongest first:
 - [ ] Disassemble DWARF expressions in `DW_AT_location` / `DW_AT_frame_base`
       why: raw bytes are honest but useless, and `DW_OP_addr`/`DW_OP_fbreg`
       cover the overwhelming majority of real operations.
+      landed: nothing. measured: the ten fixtures hold 8485 blocks and
+      readelf decodes every one of them, so there is no attribute to leave
+      out. Not one is a multi-operation expression. The operations are
+      DW_OP_call_frame_cfa (3200), DW_OP_addr (581), DW_OP_fbreg (178),
+      DW_OP_reg5 and DW_OP_reg17 (8), DW_OP_constu (2), DW_OP_const_type (2),
+      plus 4520 zero-length expressions readelf prints as "()".
+      remains: two things make the comparison harder than the decoding.
+      readelf prints a register's ABI name, "DW_OP_reg5 (rdi)", so a correct
+      slice needs the x86-64 DWARF register table keyed on e_machine; 18 of
+      its entries were verified here by compiling probes that force values
+      into particular registers (0-6, 8-15, 17-19), and 7 and 16 were not.
+      And DW_OP_const_type renders as a nested block with readelf's own
+      unpadded hex and spacing, "DW_OP_const_type: <0x2a>  8 byte block: 0 0
+      0 0 0 0 4 40 ", which is a format string rather than a fact.
+      Scoping the comparison by which opcodes we decode would be a required
+      list read off the subject, which is the shape to avoid; scoping it by a
+      property of the data (one operation, no operand or one scalar) means
+      decoding most of the DW_OP table, whose readelf spellings this corpus
+      cannot verify. Whichever way, the count of blocks readelf decodes and
+      we do not has to be gated against a literal rather than left as an
+      allowance.
 - [x] Render enumerated attribute values (`DW_AT_language`, `DW_AT_encoding`,
       `DW_AT_inline`, `DW_AT_virtuality`)
       why: cheap name tables, and it makes the dump readable without the spec
