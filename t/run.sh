@@ -52,7 +52,7 @@ host_now=0        # set while a host-dependent input is being checked
 # mute tool, plus the host and agreement totals, plus this check itself. If a host input's passes ever leak
 # into the core counter, or a check is added to a core fixture without the
 # arithmetic being redone, this goes red.
-core_expected=204
+core_expected=208
 ok()   { if [ "$host_now" -eq 1 ]; then hpass=$((hpass+1)); else pass=$((pass+1)); fi
          printf 'ok   %s\n' "$*"; }
 bad()  { fail=$((fail+1))
@@ -1670,6 +1670,45 @@ else
 	bad "non-ELF input did not error cleanly"
 fi
 
+# Usage errors. The contract says exit 2 for one of these and nothing read that
+# status: 1 and 2 are different answers, and a usage error that exits 1 is
+# indistinguishable from a file that failed to parse. Both of the diagnostics
+# on this path were in the written-down unreached set, which is how the gap was
+# found. There is no outside authority for our own option spelling, so these
+# compare against the contract in PLAN.md rather than against readelf.
+ufile="$work/${bins%% *}"
+[ -f "$ufile" ] || ufile="$work/tiny"
+uout=$("$DD" --nope "$ufile" 2>&1 >/dev/null); urc=$?
+if [ "$urc" -eq 2 ] && printf '%s\n' "$uout" | grep -q 'unknown option --nope'; then
+	ok "usage: an unknown option exits 2 and names the option"
+else
+	bad "usage: --nope exited $urc, saying: $(printf '%s\n' "$uout" | head -1)"
+fi
+printf '%s\n' "$uout" >> "$diag"
+uout=$("$DD" "$ufile" "$ufile" 2>&1 >/dev/null); urc=$?
+if [ "$urc" -eq 2 ] && printf '%s\n' "$uout" | grep -q 'only one FILE'; then
+	ok "usage: two FILE arguments exit 2 and say so"
+else
+	bad "usage: two files exited $urc, saying: $(printf '%s\n' "$uout" | head -1)"
+fi
+printf '%s\n' "$uout" >> "$diag"
+uout=$("$DD" 2>&1 >/dev/null); urc=$?
+if [ "$urc" -eq 2 ] && printf '%s\n' "$uout" | grep -q '^usage: dbginfo'; then
+	ok "usage: no argument exits 2 with the usage text on stderr"
+else
+	bad "usage: no argument exited $urc, saying: $(printf '%s\n' "$uout" | head -1)"
+fi
+# --help is not an error: the text goes to stdout and the status is 0, which is
+# the opposite claim and the one a shell pipeline depends on.
+uout=$("$DD" --help 2>"$work/help.err"); urc=$?
+if [ "$urc" -eq 0 ] && [ ! -s "$work/help.err" ] && \
+   printf '%s\n' "$uout" | grep -q '^usage: dbginfo'; then
+	ok "usage: --help exits 0 with the text on stdout and nothing on stderr"
+else
+	bad "usage: --help exited $urc with $(wc -c < "$work/help.err") bytes" \
+	    "on stderr"
+fi
+
 # A 128-byte ELF declaring 1048576 section headers. The bound that used to stop
 # this was shnum > 1<<20, a count against a made-up ceiling, and this file is
 # under it: the xmalloc that follows took 50 MB of resident memory, measured
@@ -1914,8 +1953,6 @@ EXPECTED_UNREACHED = {
     "dbginfo: line unit @0x%: extended opcode ends past the unit; "
     "rest of the program skipped": "the length check above objects first",
     "dbginfo: line unit @0x% made no progress": "unreachable: as above",
-    "dbginfo: unknown option %s": "no usage-error input",
-    "dbginfo: only one FILE allowed": "no usage-error input",
 }
 
 # Diagnostics are die() and fprintf(stderr, ...). Adjacent string literals are

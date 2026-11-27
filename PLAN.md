@@ -632,6 +632,22 @@ Ranked, strongest first:
       which leaves a path reachable only from the wild binary reading as
       unreached. 203 -> 204 core checks.
 
+- [x] Check the usage errors and the exit status 2 the contract promises
+      why: both diagnostics on that path came out of the reachability check
+      above as never executed, and nothing in the suite had ever read an exit
+      status of 2. The contract names three statuses and the suite read two of
+      them.
+      done: four checks. An unknown option, two FILE arguments and no argument
+      at all each have to exit 2 and say which of the three it was; --help has
+      to exit 0 with the text on stdout and nothing on stderr, which is the
+      opposite claim and the one a pipeline depends on. There is no outside
+      authority for our own option spelling, so these go against the contract
+      rather than against readelf, and the README says so.
+      Watched red: the three `return 2` statements changed to `return 1` and
+      the help text sent to stderr fail all four, "usage: --nope exited 1" and
+      "usage: --help exited 0 with 481 bytes on stderr". 26 of 44 diagnostics
+      reached. 204 -> 208 core checks.
+
 ### Milestone 2 - constructs we currently decline
 
 - [ ] Disassemble DWARF expressions in `DW_AT_location` / `DW_AT_frame_base`
