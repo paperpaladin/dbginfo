@@ -19,6 +19,12 @@ here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/.." && pwd)
 DD=${DD:-$root/dbginfo}
 work=$(mktemp -d)
+# Every diagnostic this program prints, collected from every invocation below,
+# so that the set of error paths the suite actually executes can be compared
+# against the set the source contains. sqlr found 40 of its 68 error paths
+# compiled, reachable and never once run by 11,982 invocations; nothing here
+# read our stderr at all.
+diag="$work/diag.log"
 trap 'rm -rf "$work"' EXIT HUP INT TERM
 
 # Two pass counters, because part of the corpus is whatever this machine
@@ -46,13 +52,15 @@ host_now=0        # set while a host-dependent input is being checked
 # mute tool, plus the host and agreement totals, plus this check itself. If a host input's passes ever leak
 # into the core counter, or a check is added to a core fixture without the
 # arithmetic being redone, this goes red.
-core_expected=203
+core_expected=204
 ok()   { if [ "$host_now" -eq 1 ]; then hpass=$((hpass+1)); else pass=$((pass+1)); fi
          printf 'ok   %s\n' "$*"; }
 bad()  { fail=$((fail+1))
          if [ "$host_now" -eq 1 ]; then hfail=$((hfail+1)); fi
          printf 'FAIL %s\n' "$*"; }
 
+: > "$diag"
+export DBGINFO_DIAG="$diag"
 [ -x "$DD" ] || { echo "no dbginfo binary at $DD (run make)"; exit 1; }
 command -v readelf >/dev/null || { echo "readelf not found; no oracle"; exit 1; }
 
@@ -291,7 +299,7 @@ basesyn_rev=$(gen_base basesyn_rev 12 8)
 
 # ---------------------------------------------------------------- extractor
 cat > "$work/cmp.py" <<'PY'
-import re, subprocess, sys
+import os, re, subprocess, sys
 from collections import Counter
 
 elf = sys.argv[1]
@@ -301,8 +309,16 @@ dd = sys.argv[3]
 # that is nothing but a hand-assembled abbrev section.
 only_abbrev = len(sys.argv) > 4 and sys.argv[4] == "abbrev"
 
+# The subject's stderr was discarded here. It is appended to the diagnostic
+# log instead, so a refusal printed during an ordinary comparison counts as an
+# error path the suite reached.
+diaglog = os.environ.get("DBGINFO_DIAG")
+
 def run(cmd):
     p = subprocess.run(cmd, capture_output=True, text=True)
+    if diaglog and p.stderr:
+        with open(diaglog, "a") as f:
+            f.write(p.stderr)
     return p.stdout, p.returncode
 
 # The oracle's own exit status and stderr were both discarded here. A readelf
@@ -1073,7 +1089,14 @@ for b in $bins $abbrev_only $hostbins $wild; do
 	[ -n "$b" ] || continue
 	mode=""
 	[ "$b" = "$abbrev_only" ] && mode="abbrev"
-	out=$(python3 "$work/cmp.py" "$work/$b" "$b" "$DD" $mode 2>"$work/cmp.err")
+	# A diagnostic provoked by a host input is host state: the wild binary
+	# making us print something a clone never sees would move the reached
+	# set with the machine. Only the fixtures this file compiles feed the
+	# log, which leaves a path reachable from the wild binary alone
+	# counted as unreached, the safe direction.
+	dlog="$diag"
+	case " $host_list " in *" $b "*) dlog="" ;; esac
+	out=$(DBGINFO_DIAG="$dlog" python3 "$work/cmp.py" "$work/$b" "$b" "$DD" $mode 2>"$work/cmp.err")
 	rc=$?
 	ncmp=$(printf '%s\n' "$out" | sed -n 's/^agree \([0-9]*\)$/\1/p')
 	[ -n "$ncmp" ] || ncmp=0
@@ -1203,7 +1226,7 @@ while [ "$n" -lt "$size" ]; do
 	head -c "$n" "$victim" > "$work/trunc.bin"
 	for flag in --info --line-headers --abbrev --all; do
 		tried=$((tried+1))
-		timeout 10 "$DD" $flag "$work/trunc.bin" >/dev/null 2>&1
+		timeout 10 "$DD" $flag "$work/trunc.bin" >/dev/null 2>>"$diag"
 		rc=$?
 		[ "$rc" -eq 1 ] && errored=$((errored+1))
 		if [ "$rc" -gt 1 ]; then
@@ -1312,8 +1335,10 @@ open(sys.argv[3], "wb").write(d)' "$victim" "$off" "$work/corrupt.bin"
 	for flag in --info --all; do
 		ctried=$((ctried+1))
 		timeout 10 "$DD" $flag "$work/corrupt.bin" \
-			>"$work/corrupt.out" 2>&1
+			>"$work/corrupt.out" 2>"$work/corrupt.err"
 		rc=$?
+		cat "$work/corrupt.err" >> "$diag"
+		cat "$work/corrupt.err" >> "$work/corrupt.out"
 		[ "$rc" -eq 1 ] && cerr=$((cerr+1))
 		if [ "$rc" -gt 1 ]; then
 			corrupt=$((corrupt+1))
@@ -1423,8 +1448,10 @@ exsilent=0
 for f in "$work/ex"/*.bin; do
 	for flag in --info --all; do
 		exrun=$((exrun+1))
-		timeout 10 "$DD" $flag "$f" >"$work/ex.out" 2>&1
+		timeout 10 "$DD" $flag "$f" >"$work/ex.out" 2>"$work/ex.err"
 		rc=$?
+		cat "$work/ex.err" >> "$diag"
+		cat "$work/ex.err" >> "$work/ex.out"
 		if [ "$rc" -eq 1 ]; then
 			exrej=$((exrej+1))
 		elif [ "$rc" -gt 1 ]; then
@@ -1552,8 +1579,10 @@ for sec in .debug_info .debug_abbrev .debug_line .debug_str .debug_line_str; do
 		for flag in --info --all; do
 			stried=$((stried+1))
 			timeout 10 "$DD" $flag "$work/shrunk.bin" \
-				>"$work/shrunk.out" 2>&1
+				>"$work/shrunk.out" 2>"$work/shrunk.err"
 			rc=$?
+			cat "$work/shrunk.err" >> "$diag"
+			cat "$work/shrunk.err" >> "$work/shrunk.out"
 			[ "$rc" -eq 1 ] && serr=$((serr+1))
 			if [ "$rc" -gt 1 ]; then
 				scrash=$((scrash+1))
@@ -1607,7 +1636,7 @@ accepted=0
 for j in empty text random stub nodebug; do
 	[ -f "$work/$j" ] || continue
 	njunk=$((njunk+1))
-	timeout 10 "$DD" --all "$work/$j" >/dev/null 2>&1
+	timeout 10 "$DD" --all "$work/$j" >/dev/null 2>>"$diag"
 	rc=$?
 	if [ "$rc" -gt 1 ]; then
 		echo "       $j -> exit $rc"
@@ -1622,7 +1651,7 @@ for j in empty text random stub nodebug; do
 	fi
 done
 njunk=$((njunk+1))
-timeout 10 "$DD" --all "$work/does-not-exist" >/dev/null 2>&1
+timeout 10 "$DD" --all "$work/does-not-exist" >/dev/null 2>>"$diag"
 [ $? -eq 1 ] || junk_ok=0
 # Two literals, because this line forbade without requiring. It asserted only
 # that nothing exited above 1, so a refusal silently becoming an acceptance
@@ -1675,6 +1704,7 @@ else
 fi
 sbout=$("$DD" --sections "$work/shdrbomb" 2>&1)
 sbrc=$?
+printf '%s\n' "$sbout" >> "$diag"
 if [ "$sbrc" -ne 1 ]; then
 	bad "shdrbomb refused: exit $sbrc on a 128-byte file declaring 1048576" \
 	    "section headers"
@@ -1701,7 +1731,7 @@ for bs in $basesyn $basesyn_rev; do
 	# long as it existed: a tool that prints the right answer and then dies
 	# counts as agreement. readelf exits 0 here and warns on stderr, which
 	# is what the first branch below requires, and dbginfo must exit 0 too.
-	"$DD" --info "$work/$bs" >"$work/$bs.mine" 2>/dev/null
+	"$DD" --info "$work/$bs" >"$work/$bs.mine" 2>>"$diag"
 	mrc=$?
 	mn=$(sed -n 's/^    DW_AT_name = "\(.*\)"$/\1/p' "$work/$bs.mine" \
 		| tr '\n' ' ')
@@ -1830,10 +1860,185 @@ selfcheck harness_oracle_fires 1 oracle_clean \
 	python3 "$work/cmp.py" "$selfvictim" selftest-oracle "$DD"
 
 # A directory and /dev/zero-ish input: no reason to crash on either.
-timeout 10 "$DD" --info "$root" >/dev/null 2>&1
+timeout 10 "$DD" --info "$root" >/dev/null 2>>"$diag"
 rc=$?
 if [ "$rc" -le 1 ]; then ok "directory argument errors cleanly"
 else bad "directory argument -> exit $rc"; fi
+
+# ------------------------------------------ the error paths the suite reached
+# Every refusal this program can print is a format string in dbginfo.c, and
+# until now nothing read our stderr: the sweeps sent it to /dev/null or folded
+# it into the output they grepped for one pattern, and cmp.py threw it away.
+# So the number of error paths compiled in, reachable, and never executed by
+# any of the ~3800 invocations above was unknown. sqlr asked the same question
+# of itself and found 40 of its 68 unreached.
+#
+# The answer here was 24 of 44. The unreached set is written down below rather
+# than allowed as a fraction, so an error path added without an input that
+# reaches it fails this check, and a path that starts being reached fails it
+# too, as a list that has gone stale.
+cat > "$work/diagcheck.py" <<'PY'
+import re, sys
+
+src = open(sys.argv[1]).read()
+log = open(sys.argv[2]).read()
+
+# Written down, not counted. Each of these is an error path in dbginfo.c that
+# nothing in this file executes; the reason is beside it. A new one has to be
+# added here deliberately, which is the point.
+EXPECTED_UNREACHED = {
+    # No input can exhaust memory on purpose, and a fixture that could would
+    # be a fixture about malloc rather than about DWARF.
+    "dbginfo: out of memory": "no input exhausts malloc",
+    "dbginfo: %s: file too large": "needs a file above 2 GiB",
+    # Hand-built malformed ELF headers would reach these; no fixture does.
+    "dbginfo: %s: only 64-bit ELF supported (EI_CLASS=%u)": "no 32-bit fixture",
+    "dbginfo: %s: only little-endian ELF supported (EI_DATA=%u)":
+        "no big-endian fixture",
+    "dbginfo: %s: truncated ELF header": "no fixture stops inside the header",
+    "dbginfo: %s: no section headers": "no fixture zeroes e_shoff",
+    "dbginfo: %s: implausible e_shentsize %u": "no fixture shrinks e_shentsize",
+    "dbginfo: %s: truncated section header 0": "needs extended numbering",
+    "dbginfo: %s: truncated section header %": "the fit bound refuses first",
+    "dbginfo: %s: %s extends past end of file, treating as empty":
+        "the sweeps shrink sh_size and never grow it",
+    "dbginfo: %s: %s is SHF_COMPRESSED; "
+    "run objcopy --decompress-debug-sections first": "no compressed fixture",
+    # Reachable in principle by corruption, not reached by these sweeps.
+    "dbginfo: CU @0x%: reserved length 0x%": "needs 0xfffffff0..fe as a length",
+    "dbginfo: CU @0x%: DWARF version % not supported (we handle 2-5)":
+        "unreachable: the version check above admits 2 to 5 only",
+    "dbginfo: CU @0x%: truncated DIE at 0x%": "the abbrev lookup objects first",
+    "dbginfo: CU @0x% made no progress": "unreachable: a CU is at least 4 bytes",
+    "dbginfo: line unit @0x%: reserved length": "needs 0xfffffff0..fe",
+    "dbginfo: line unit @0x%: extended opcode ends past the unit; "
+    "rest of the program skipped": "the length check above objects first",
+    "dbginfo: line unit @0x% made no progress": "unreachable: as above",
+    "dbginfo: unknown option %s": "no usage-error input",
+    "dbginfo: only one FILE allowed": "no usage-error input",
+}
+
+# Diagnostics are die() and fprintf(stderr, ...). Adjacent string literals are
+# concatenated, and a PRI* macro between two of them is part of a conversion.
+# Two call sites with the same text are one error path here, which is why the
+# five out-of-memory deaths count once.
+CALL = re.compile(r'\b(die|fprintf)\s*\(')
+
+
+def literals(text):
+    out = []
+    i, depth = 0, 1
+    while i < len(text) and depth:
+        c = text[i]
+        if c == '"':
+            j = i + 1
+            buf = ""
+            while text[j] != '"':
+                if text[j] == '\\':
+                    buf += {'n': '\n', 't': '\t', '"': '"', '\\': '\\'}.get(
+                        text[j + 1], text[j + 1])
+                    j += 2
+                else:
+                    buf += text[j]
+                    j += 1
+            out.append(buf)
+            i = j + 1
+            continue
+        if c in '([':
+            depth += 1
+        elif c in ')]':
+            depth -= 1
+            if not depth:
+                break
+        elif c == ',' and depth == 1 and out:
+            break           # the format argument ends here
+        elif c.isalnum() or c == '_':
+            k = i
+            while k < len(text) and (text[k].isalnum() or text[k] == '_'):
+                k += 1
+            if out and text[i:k].startswith('PRI'):
+                out.append('\x01')
+            i = k
+            continue
+        i += 1
+    return "".join(out)
+
+
+# The two sanitizer probes print to stderr and are not error paths.
+plant, on = set(), 0
+for n, line in enumerate(src.splitlines(), 1):
+    if line.startswith('#ifdef DBGINFO_PLANT_'):
+        on = 1
+    elif on and line.startswith('#endif'):
+        on = 0
+    elif on:
+        plant.add(n)
+
+diags, seen = [], set()
+for m in CALL.finditer(src):
+    line = src.count('\n', 0, m.start()) + 1
+    if line in plant:
+        continue
+    rest = src[m.end():]
+    if m.group(1) == 'fprintf':
+        if not rest.lstrip().startswith('stderr'):
+            continue
+        rest = rest[rest.index('stderr') + len('stderr'):]
+    fmt = literals(rest)
+    if not fmt:
+        continue
+    if m.group(1) == 'die':
+        fmt = 'dbginfo: ' + fmt      # die() writes the prefix itself
+    fmt = fmt.replace('\n', ' ').strip()
+    if fmt in seen:
+        continue
+    seen.add(fmt)
+    # The key is the text as it appears in the source, with the marker for a
+    # PRI* macro dropped so that "0x%" PRIx64 reads as "0x%". Keeping the
+    # marker in it was the first version's bug: every entry written down
+    # below was reported missing from dbginfo.c, because the invisible
+    # separator was part of the string being looked up.
+    diags.append((line, fmt.replace('\x01', ''), fmt))
+
+CONV = re.compile(r'%[#0-9+\-. ]*(?:\x01|(?:hh|h|ll|l|z|j|t)?[a-zA-Z%])')
+
+reached, unreached = [], []
+lines = log.splitlines()
+for line, key, fmt in diags:
+    rx = re.compile('[^\n]*'.join(re.escape(p) for p in CONV.split(fmt)))
+    (reached if any(rx.search(l) for l in lines) else unreached).append(
+        (line, key))
+
+bad = []
+for line, fmt in unreached:
+    if fmt not in EXPECTED_UNREACHED:
+        bad.append("dbginfo.c:%d is never executed by this suite and is not "
+                   "in the written-down set: %s" % (line, fmt))
+by_text = dict((k, l) for l, k, _ in diags)
+for fmt in EXPECTED_UNREACHED:
+    if fmt not in by_text:
+        bad.append("the written-down set names a diagnostic that is not in "
+                   "dbginfo.c any more: %s" % fmt)
+    elif fmt in dict((f, l) for l, f in reached):
+        bad.append("dbginfo.c:%d is reached now and still written down as "
+                   "unreached: %s" % (by_text[fmt], fmt))
+for b in bad:
+    print("FAIL " + b)
+print("%d %d %d" % (len(reached), len(diags), len(bad)))
+PY
+dr=$(python3 "$work/diagcheck.py" "$root/dbginfo.c" "$diag")
+drbad=$(printf '%s\n' "$dr" | grep '^FAIL ' || true)
+[ -z "$drbad" ] || printf '%s\n' "$drbad" | sed 's/^FAIL /       /'
+set -- $(printf '%s\n' "$dr" | tail -1)
+if [ "${3:-1}" -ne 0 ]; then
+	bad "diagnostics reached: $1 of $2, and the unreached set is not the" \
+	    "one written down (see above)"
+elif [ "$1" -eq 0 ]; then
+	bad "diagnostics reached: 0 of $2, so no invocation above fed the log"
+else
+	ok "diagnostics reached ($1 of $2 error paths in dbginfo.c; the \
+$(($2 - $1)) unreached are written down with a reason each)"
+fi
 
 # ------------------------------------------- this file against a broken tool
 # The reporting path of this file -- counting the comparator's FAIL lines,

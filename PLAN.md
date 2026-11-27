@@ -607,6 +607,31 @@ Ranked, strongest first:
       disappearing and is unwatched. Said rather than counted.
       185 -> 203 core checks, 61 -> 67 readelf comparisons, 104 -> 116 host.
 
+- [x] Compare the diagnostics the source contains against the ones a run
+      actually prints
+      why: `sqlr` read every error-message format string out of its own source
+      and found 28 of 68 reached, so forty error paths were compiled,
+      reachable and never executed by 11,982 invocations. Nothing here read
+      dbginfo's stderr at all: the sweeps discarded it and cmp.py collected
+      stdout alone. The refusal half of the invariant was therefore unmeasured
+      in a program whose whole input is untrusted.
+      done: 24 of 44. Every stderr line from every invocation, about 3800 of
+      them, goes into one log, and the format strings come out of dbginfo.c
+      with a parser that concatenates adjacent literals and treats a PRI*
+      macro between two of them as part of the conversion. The 20 unreached
+      are written down in t/run.sh with a reason each rather than allowed as a
+      fraction, so an error path with no input fails the suite: a planted
+      die() on an unused e_shentsize value gives "dbginfo.c:656 is never
+      executed by this suite and is not in the written-down set", and
+      disabling cmp.py's capture gives 22 of 44 naming the two paths that
+      stopped being covered.
+      Three of the twenty are unreachable at any input rather than untested,
+      and one is a usage error nothing in the suite provokes; both are items
+      of their own below. Diagnostics from the four host inputs are excluded,
+      since coverage that arrives with the machine is the defect one step on,
+      which leaves a path reachable only from the wild binary reading as
+      unreached. 203 -> 204 core checks.
+
 ### Milestone 2 - constructs we currently decline
 
 - [ ] Disassemble DWARF expressions in `DW_AT_location` / `DW_AT_frame_base`
