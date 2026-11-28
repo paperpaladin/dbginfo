@@ -1945,14 +1945,10 @@ EXPECTED_UNREACHED = {
     "run objcopy --decompress-debug-sections first": "no compressed fixture",
     # Reachable in principle by corruption, not reached by these sweeps.
     "dbginfo: CU @0x%: reserved length 0x%": "needs 0xfffffff0..fe as a length",
-    "dbginfo: CU @0x%: DWARF version % not supported (we handle 2-5)":
-        "unreachable: the version check above admits 2 to 5 only",
     "dbginfo: CU @0x%: truncated DIE at 0x%": "the abbrev lookup objects first",
-    "dbginfo: CU @0x% made no progress": "unreachable: a CU is at least 4 bytes",
     "dbginfo: line unit @0x%: reserved length": "needs 0xfffffff0..fe",
     "dbginfo: line unit @0x%: extended opcode ends past the unit; "
     "rest of the program skipped": "the length check above objects first",
-    "dbginfo: line unit @0x% made no progress": "unreachable: as above",
 }
 
 # Diagnostics are die() and fprintf(stderr, ...). Adjacent string literals are

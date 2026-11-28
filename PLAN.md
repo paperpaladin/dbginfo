@@ -648,6 +648,25 @@ Ranked, strongest first:
       "usage: --help exited 0 with 481 bytes on stderr". 26 of 44 diagnostics
       reached. 204 -> 208 core checks.
 
+- [x] Delete the three diagnostics that no input can reach
+      why: the reachability check puts "never executed by this suite" and
+      "cannot be executed at all" in the same column, and three of its
+      eighteen were the second. sqlr deleted two guards of exactly this shape,
+      with the argument and the measurement both recorded.
+      done: dump_cu had a third arm printing "DWARF version not supported" for
+      a version below 2, under a check that already refuses anything outside 2
+      to 5; it was left behind when the exhaustive sweep's version check went
+      in, which is the same fix-did-not-travel shape in reverse. The two
+      "made no progress" guards on the .debug_info and .debug_line unit loops
+      were the others: each unit's length field is read before anything else
+      and the cursor lands past it on success, so both loops advance by at
+      least four bytes by construction.
+      Argued, then measured, since an argument of that shape has been wrong
+      here before: with all three bodies replaced by abort() the suite ran
+      green, so none of the roughly 3800 invocations reaches any of them.
+      Comments naming the invariant stand where the two guards were. 41
+      diagnostics now, 26 reached, no change to the 208 checks.
+
 ### Milestone 2 - constructs we currently decline
 
 - [ ] Disassemble DWARF expressions in `DW_AT_location` / `DW_AT_frame_base`

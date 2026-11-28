@@ -1374,16 +1374,15 @@ static int dump_cu(Elf *e, Rd *r, uint64_t cu_off, int *bad)
 		} else if (ut == 4 || ut == 5) {	/* split units carry a dwo_id */
 			(void)rd_u64(r);
 		}
-	} else if (cu.version >= 2) {
+	} else {
+		/* version is 2, 3 or 4 here: the check above refuses everything
+		 * else. There used to be a third arm printing "DWARF version
+		 * not supported" for version < 2, left behind when that check
+		 * was added, and no input could reach it. Measured as well as
+		 * argued: with its body replaced by abort() the whole suite
+		 * ran green. */
 		abbrev_off = rd_fixed(r, cu.off_size);
 		cu.addr_size = rd_u8(r);
-	} else {
-		fprintf(stderr, "dbginfo: CU @0x%" PRIx64
-		        ": DWARF version %" PRIu64 " not supported "
-		        "(we handle 2-5)\n", cu_off, cu.version);
-		r->pos = cu_end;
-		*bad = 1;
-		return 1;
 	}
 	if (r->err)
 		return 0;
@@ -1578,11 +1577,12 @@ static int dump_info(Elf *e)
 		uint64_t off = r.pos;
 		if (!dump_cu(e, &r, off, &bad))
 			return 0;
-		if (r.pos <= off) {	/* belt and braces against a zero-length CU */
-			fprintf(stderr, "dbginfo: CU @0x%" PRIx64
-			        " made no progress\n", off);
-			return 0;
-		}
+		/* No progress check here. dump_cu reads a 4-byte length
+		 * before anything else and on success leaves the cursor at
+		 * body + len, where body is already past that length, so the
+		 * loop advances by at least 4 bytes or returns 0. The guard
+		 * that used to sit here could not fire at any input, measured
+		 * with abort() in place of its diagnostic. */
 	}
 	/* The loop condition leaves up to 3 bytes unexamined, and a tail too
 	 * short to hold a unit header is a unit we could not read rather than
@@ -2151,11 +2151,9 @@ static int dump_line(Elf *e, int verbose)
 		uint64_t off = r.pos;
 		if (!dump_line_prog(e, &r, off, verbose))
 			return 0;
-		if (r.pos <= off) {
-			fprintf(stderr, "dbginfo: line unit @0x%" PRIx64
-			        " made no progress\n", off);
-			return 0;
-		}
+		/* Same as dump_info: a line unit's own length field is
+		 * read first and the cursor lands at unit_end on success, so
+		 * progress is at least 4 bytes by construction. */
 	}
 	if (r.pos < e->line->size) {
 		fprintf(stderr, "dbginfo: .debug_line: %zu trailing byte(s) after "

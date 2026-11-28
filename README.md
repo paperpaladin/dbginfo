@@ -285,7 +285,7 @@ ok   harness_report_fires (11 FAIL, exit 1, at least 11, 11 named)
 ok   harness_exit_checks_fire (16 FAIL, exit 1, at least 16, 16 named)
 ok   harness_oracle_fires (1 FAIL, exit 1, at least 1, 1 named)
 ok   directory argument errors cleanly
-ok   diagnostics reached (26 of 44 error paths in dbginfo.c; the 18 unreached are written down with a reason each)
+ok   diagnostics reached (26 of 41 error paths in dbginfo.c; the 15 unreached are written down with a reason each)
 ok   self_run_goes_red (against a mute tool: 123 passed, 128 failed, exit 1)
 ok   host total (4 host inputs, 116 checks)
 ok   agreement count (67 core, 44 host)
@@ -710,7 +710,7 @@ conversion, the two sanitizer probes excluded because they are not error
 paths. Two call sites with identical text count once, which is why the five
 `out of memory` deaths are one entry.
 
-26 of 44 are reached. The 18 that are not are written down in `t/run.sh` with
+26 of 41 are reached. The 15 that are not are written down in `t/run.sh` with
 a reason each, rather than allowed as a fraction, so an error path added
 without an input that reaches it turns the suite red, and a path that starts
 being reached turns it red too, as a list that has gone stale. Measured both
@@ -719,6 +719,18 @@ ways: a planted `die()` on an `e_shentsize` value no fixture uses gives
 written-down set`, and disabling the two lines that make `cmp.py` append the
 subject's stderr gives `22 of 44` with `no .debug_info section` and `no
 .debug_line section` named as the paths that stopped being covered.
+
+Three of the forty-four were not untested but unreachable, and are gone. A
+third arm printing "DWARF version not supported" for a version below 2 sat
+under a check that already refuses anything outside 2 to 5, left behind when
+that check was added by the exhaustive corruption sweep. The other two were
+the "made no progress" guards on the two unit loops: each unit's length field
+is read before anything else and the cursor lands past it on success, so both
+loops advance by at least four bytes by construction. Argued and then
+measured, because an argument of that shape has been wrong here before: with
+all three bodies replaced by `abort()` the whole suite ran green, so no input
+among the roughly 3800 reaches any of them. Two comments naming the invariant
+stand where the guards were.
 
 Two of the twenty it first reported unreached were the usage errors, where the
 gap was not coverage but a status: `--nope`, two FILE arguments and no
