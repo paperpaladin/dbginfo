@@ -695,6 +695,21 @@ Ranked, strongest first:
       line: a format ending in a conversion is a prefix pattern.
       34 of 41 diagnostics reached. 208 -> 217 core checks.
 
+- [x] Reach the reserved unit lengths, which no sweep can produce
+      why: 0xfffffff0 to 0xfffffffe are reserved as a unit length and the
+      sweeps cannot write one. They set three bytes to 0xff at a time, which
+      gives either 0xffffffff, the value that means 64-bit DWARF, or a length
+      with a zero byte in it, so both reserved-length refusals were unreached.
+      done: two more patched copies of tiny, 0xfffffff0 over the first four
+      bytes of .debug_info in one and of .debug_line in the other. The oracle
+      is a different readelf dump per file and not the "no compilation unit"
+      test the eight header fixtures share, since a reserved length in
+      .debug_line leaves the info dump reading its CU without complaint.
+      Watched red by moving the boundary one value: with >= changed to >, both
+      files refuse with "length runs past end of" instead, the same exit
+      status for the wrong reason, which is exactly what nothing could see
+      before. 36 of 41 diagnostics reached. 217 -> 219 core checks.
+
 ### Milestone 2 - constructs we currently decline
 
 - [ ] Disassemble DWARF expressions in `DW_AT_location` / `DW_AT_frame_base`

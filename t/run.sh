@@ -52,7 +52,7 @@ host_now=0        # set while a host-dependent input is being checked
 # mute tool, plus the host and agreement totals, plus this check itself. If a host input's passes ever leak
 # into the core counter, or a check is added to a core fixture without the
 # arithmetic being redone, this goes red.
-core_expected=217
+core_expected=219
 ok()   { if [ "$host_now" -eq 1 ]; then hpass=$((hpass+1)); else pass=$((pass+1)); fi
          printf 'ok   %s\n' "$*"; }
 bad()  { fail=$((fail+1))
@@ -1755,13 +1755,14 @@ else
 fi
 
 # ------------------------------------- malformed ELF headers, hand-built
-# Eight of the diagnostics the reachability check found unreached were header
-# refusals: no fixture in this file is a 32-bit ELF, a big-endian one, one that
-# stops inside the ELF header, one with no section headers, or one whose
-# .debug_info is compressed or claims more bytes than the file holds. The
-# corruption sweeps only ever touch the .debug_* sections, and the truncation
-# sweep cuts the file off at the end, so the header fields themselves were
-# never wrong in any input.
+# Ten diagnostics the reachability check found unreached are answered here.
+# Eight are header refusals: no fixture in this file is a 32-bit ELF, a
+# big-endian one, one that stops inside the ELF header, one with no section
+# headers, or one whose .debug_info is compressed or claims more bytes than the
+# file holds. The corruption sweeps only ever touch the .debug_* sections, and
+# the truncation sweep cuts the file off at the end, so the header fields
+# themselves were never wrong in any input. The other two are a reserved unit
+# length in each of the two sections that hold units.
 #
 # Each one is tiny with a few bytes patched. The claim is in two halves: we
 # refuse with the message for that field rather than for something else, and
@@ -1785,7 +1786,8 @@ def name(i):
     return d[stroff + o:d.index(b'\0', stroff + o)].decode()
 
 
-info = shoff + [i for i in range(shnum) if name(i) == '.debug_info'][0] * shent
+sec = dict((name(i), shoff + i * shent) for i in range(shnum))
+info = sec['.debug_info']
 
 
 def write(n, f):
@@ -1808,13 +1810,24 @@ write('bigsize', lambda b: struct.pack_into('<Q', b, info + 0x20, len(b) * 2))
 # Stops inside the 64-byte ELF header, which no truncation prefix in the sweep
 # above does either: that sweep steps by size/200 over a 17000-byte file.
 open(out + '/trunchdr', 'wb').write(bytes(d[:32]))
+
+# 0xfffffff0 to 0xfffffffe as a unit length are reserved values, and 0xffffffff
+# is the one that means 64-bit DWARF. The corruption sweeps write 0xff over
+# three bytes at a time, which gives 0xffffffff or a value with a zero byte in
+# it, so a reserved length is one of the few shapes they cannot produce.
+for secname, out_name in (('.debug_info', 'resinfo'),
+                          ('.debug_line', 'resline')):
+    b = bytearray(d)
+    off, = struct.unpack_from('<Q', b, sec[secname] + 0x18)
+    struct.pack_into('<I', b, off, 0xfffffff0)
+    open(out + '/' + out_name, 'wb').write(bytes(b))
 PY
 if python3 "$work/elfmut.py" "$work/tiny" "$work/elfmut"; then
 	pcu=$(readelf --debug-dump=info "$work/tiny" 2>/dev/null \
 		| grep -c 'Compilation Unit @')
 	if [ "$pcu" -gt 0 ]; then
 		ok "elfhdr oracle (readelf reads $pcu compilation unit(s) from the \
-unpatched file all eight are built from)"
+unpatched file all ten are built from)"
 	else
 		bad "elfhdr oracle: readelf reads no compilation unit from the" \
 		    "unpatched fixture, so every check below would pass for" \
@@ -1852,8 +1865,38 @@ unpatched file all eight are built from)"
 			   "compilation unit either)"
 		fi
 	done
+	# A reserved unit length, one per section that has units in it. The
+	# oracle is a different readelf dump for each, and neither is the "no
+	# compilation unit" test above: a reserved length in .debug_line
+	# leaves the info dump reading its CU perfectly well. readelf warns and
+	# exits nonzero on the dump that reads the broken section.
+	for spec in "resinfo info CU @0x0: reserved length" \
+	            "resline rawline line unit @0x0: reserved length"; do
+		mname=${spec%% *}; mrest=${spec#* }
+		mdump=${mrest%% *}; mmsg=${mrest#* }
+		mout=$(timeout 10 "$DD" --all "$work/elfmut/$mname" 2>&1 >/dev/null)
+		mrc=$?
+		printf '%s\n' "$mout" >> "$diag"
+		readelf "--debug-dump=$mdump" "$work/elfmut/$mname" \
+			>/dev/null 2>"$work/elfmut/$mname.re"
+		rerc=$?
+		if [ "$rerc" -eq 0 ] && [ ! -s "$work/elfmut/$mname.re" ]; then
+			bad "elfhdr $mname oracle: readelf --debug-dump=$mdump" \
+			    "read it without complaint, so a reserved length is" \
+			    "not what makes this file malformed"
+		elif [ "$mrc" -ne 1 ]; then
+			bad "elfhdr $mname: exit $mrc, expected 1:" \
+			    "$(printf '%s\n' "$mout" | head -1)"
+		elif ! printf '%s\n' "$mout" | grep -q "$mmsg"; then
+			bad "elfhdr $mname: refused for another reason:" \
+			    "$(printf '%s\n' "$mout" | head -1)"
+		else
+			ok "elfhdr $mname (exit 1, $mmsg; readelf --debug-dump=\
+$mdump objects too)"
+		fi
+	done
 else
-	bad "elfhdr: could not build the eight patched ELF headers"
+	bad "elfhdr: could not build the ten patched ELF files"
 fi
 
 # The nested unit-level attribute, against readelf. Two checks, because the
@@ -2035,9 +2078,7 @@ EXPECTED_UNREACHED = {
     # Hand-built malformed ELF headers would reach these; no fixture does.
     "dbginfo: %s: section header % is truncated": "the fit bound refuses first",
     # Reachable in principle by corruption, not reached by these sweeps.
-    "dbginfo: CU @0x%: reserved length 0x%": "needs 0xfffffff0..fe as a length",
     "dbginfo: CU @0x%: truncated DIE at 0x%": "the abbrev lookup objects first",
-    "dbginfo: line unit @0x%: reserved length": "needs 0xfffffff0..fe",
     "dbginfo: line unit @0x%: extended opcode ends past the unit; "
     "rest of the program skipped": "the length check above objects first",
 }
