@@ -52,7 +52,7 @@ host_now=0        # set while a host-dependent input is being checked
 # mute tool, plus the host and agreement totals, plus this check itself. If a host input's passes ever leak
 # into the core counter, or a check is added to a core fixture without the
 # arithmetic being redone, this goes red.
-core_expected=208
+core_expected=217
 ok()   { if [ "$host_now" -eq 1 ]; then hpass=$((hpass+1)); else pass=$((pass+1)); fi
          printf 'ok   %s\n' "$*"; }
 bad()  { fail=$((fail+1))
@@ -1754,6 +1754,108 @@ else
 	ok "shdrbomb refused (by the table not fitting the file, not by a ceiling)"
 fi
 
+# ------------------------------------- malformed ELF headers, hand-built
+# Eight of the diagnostics the reachability check found unreached were header
+# refusals: no fixture in this file is a 32-bit ELF, a big-endian one, one that
+# stops inside the ELF header, one with no section headers, or one whose
+# .debug_info is compressed or claims more bytes than the file holds. The
+# corruption sweeps only ever touch the .debug_* sections, and the truncation
+# sweep cuts the file off at the end, so the header fields themselves were
+# never wrong in any input.
+#
+# Each one is tiny with a few bytes patched. The claim is in two halves: we
+# refuse with the message for that field rather than for something else, and
+# readelf gets no compilation unit out of the same file. readelf is silent on
+# stderr for one of the eight (e_shoff zeroed, where it simply reports no
+# sections), so "readelf objects" is not the uniform test and "readelf reads no
+# CU" is.
+mkdir -p "$work/elfmut"
+cat > "$work/elfmut.py" <<'PY'
+import struct, sys
+
+src, out = sys.argv[1], sys.argv[2]
+d = bytearray(open(src, 'rb').read())
+shoff, = struct.unpack_from('<Q', d, 0x28)
+shent, shnum, shstrndx = struct.unpack_from('<HHH', d, 0x3a)
+stroff, = struct.unpack_from('<Q', d, shoff + shstrndx * shent + 0x18)
+
+
+def name(i):
+    o, = struct.unpack_from('<I', d, shoff + i * shent)
+    return d[stroff + o:d.index(b'\0', stroff + o)].decode()
+
+
+info = shoff + [i for i in range(shnum) if name(i) == '.debug_info'][0] * shent
+
+
+def write(n, f):
+    b = bytearray(d)
+    f(b)
+    open(out + '/' + n, 'wb').write(bytes(b))
+
+
+write('class32', lambda b: b.__setitem__(4, 1))        # EI_CLASS = ELFCLASS32
+write('bigendian', lambda b: b.__setitem__(5, 2))      # EI_DATA = ELFDATA2MSB
+write('noshdr', lambda b: b.__setitem__(slice(0x28, 0x30), b'\0' * 8))
+write('shentsize', lambda b: struct.pack_into('<H', b, 0x3a, 32))
+# e_shnum = 0xffff means the real count is in section header 0 (ELF gABI), and
+# a table that starts 8 bytes from the end cannot hold that header.
+write('extnum', lambda b: (struct.pack_into('<Q', b, 0x28, len(b) - 8),
+                           struct.pack_into('<H', b, 0x3c, 0xffff)))
+write('compressed', lambda b: struct.pack_into(
+    '<Q', b, info + 8, struct.unpack_from('<Q', b, info + 8)[0] | 0x800))
+write('bigsize', lambda b: struct.pack_into('<Q', b, info + 0x20, len(b) * 2))
+# Stops inside the 64-byte ELF header, which no truncation prefix in the sweep
+# above does either: that sweep steps by size/200 over a 17000-byte file.
+open(out + '/trunchdr', 'wb').write(bytes(d[:32]))
+PY
+if python3 "$work/elfmut.py" "$work/tiny" "$work/elfmut"; then
+	pcu=$(readelf --debug-dump=info "$work/tiny" 2>/dev/null \
+		| grep -c 'Compilation Unit @')
+	if [ "$pcu" -gt 0 ]; then
+		ok "elfhdr oracle (readelf reads $pcu compilation unit(s) from the \
+unpatched file all eight are built from)"
+	else
+		bad "elfhdr oracle: readelf reads no compilation unit from the" \
+		    "unpatched fixture, so every check below would pass for" \
+		    "the wrong reason"
+	fi
+	for spec in \
+	  "class32 1 only 64-bit ELF supported" \
+	  "bigendian 1 only little-endian ELF supported" \
+	  "trunchdr 1 truncated ELF header" \
+	  "noshdr 1 no section headers" \
+	  "shentsize 1 implausible e_shentsize 32" \
+	  "extnum 1 truncated section header 0" \
+	  "compressed 1 is SHF_COMPRESSED" \
+	  "bigsize 0 extends past end of file, treating as empty"; do
+		mname=${spec%% *}; mrest=${spec#* }
+		mwant=${mrest%% *}; mmsg=${mrest#* }
+		mout=$(timeout 10 "$DD" --all "$work/elfmut/$mname" 2>&1 >/dev/null)
+		mrc=$?
+		printf '%s\n' "$mout" >> "$diag"
+		mcu=$(readelf --debug-dump=info "$work/elfmut/$mname" 2>/dev/null \
+			| grep -c 'Compilation Unit @')
+		if [ "$mrc" -ne "$mwant" ]; then
+			bad "elfhdr $mname: exit $mrc, expected $mwant:" \
+			    "$(printf '%s\n' "$mout" | head -1)"
+		elif ! printf '%s\n' "$mout" | grep -q "$mmsg"; then
+			bad "elfhdr $mname: answered for another reason, so that" \
+			    "field's check did not run:" \
+			    "$(printf '%s\n' "$mout" | head -1)"
+		elif [ "$mcu" -ne 0 ]; then
+			bad "elfhdr $mname: readelf still reads $mcu compilation" \
+			    "unit(s) from it, so refusing it is our disagreement" \
+			    "with readelf rather than a malformed file"
+		else
+			ok "elfhdr $mname (exit $mwant, $mmsg; readelf reads no" \
+			   "compilation unit either)"
+		fi
+	done
+else
+	bad "elfhdr: could not build the eight patched ELF headers"
+fi
+
 # The nested unit-level attribute, against readelf. Two checks, because the
 # oracle objecting to the fixture and the two tools resolving the same strings
 # are different claims: readelf warns about the duplicate base, and a run where
@@ -1931,18 +2033,7 @@ EXPECTED_UNREACHED = {
     "dbginfo: out of memory": "no input exhausts malloc",
     "dbginfo: %s: file too large": "needs a file above 2 GiB",
     # Hand-built malformed ELF headers would reach these; no fixture does.
-    "dbginfo: %s: only 64-bit ELF supported (EI_CLASS=%u)": "no 32-bit fixture",
-    "dbginfo: %s: only little-endian ELF supported (EI_DATA=%u)":
-        "no big-endian fixture",
-    "dbginfo: %s: truncated ELF header": "no fixture stops inside the header",
-    "dbginfo: %s: no section headers": "no fixture zeroes e_shoff",
-    "dbginfo: %s: implausible e_shentsize %u": "no fixture shrinks e_shentsize",
-    "dbginfo: %s: truncated section header 0": "needs extended numbering",
-    "dbginfo: %s: truncated section header %": "the fit bound refuses first",
-    "dbginfo: %s: %s extends past end of file, treating as empty":
-        "the sweeps shrink sh_size and never grow it",
-    "dbginfo: %s: %s is SHF_COMPRESSED; "
-    "run objcopy --decompress-debug-sections first": "no compressed fixture",
+    "dbginfo: %s: section header % is truncated": "the fit bound refuses first",
     # Reachable in principle by corruption, not reached by these sweeps.
     "dbginfo: CU @0x%: reserved length 0x%": "needs 0xfffffff0..fe as a length",
     "dbginfo: CU @0x%: truncated DIE at 0x%": "the abbrev lookup objects first",
@@ -2038,8 +2129,11 @@ CONV = re.compile(r'%[#0-9+\-. ]*(?:\x01|(?:hh|h|ll|l|z|j|t)?[a-zA-Z%])')
 reached, unreached = [], []
 lines = log.splitlines()
 for line, key, fmt in diags:
+    # The whole line has to match, not part of it. A message is one line of
+    # stderr, and an unanchored pattern lets a short diagnostic claim a line
+    # printed by a longer one that starts the same way.
     rx = re.compile('[^\n]*'.join(re.escape(p) for p in CONV.split(fmt)))
-    (reached if any(rx.search(l) for l in lines) else unreached).append(
+    (reached if any(rx.fullmatch(l) for l in lines) else unreached).append(
         (line, key))
 
 bad = []

@@ -693,8 +693,14 @@ static void elf_load(Elf *e, const char *path)
 		(void)rd_u64(&h);	/* sh_addr */
 		uint64_t off = rd_u64(&h);
 		uint64_t size = rd_u64(&h);
+		/* Worded so that the conversion is not the last thing in it.
+		 * This used to read "truncated section header %" PRIu64, and
+		 * the reachability check cannot tell such a message from
+		 * "truncated section header 0" above: one is the other with a
+		 * value substituted, so every line printed by the first
+		 * matched the pattern of the second. */
 		if (h.err)
-			die("%s: truncated section header %" PRIu64, path, i);
+			die("%s: section header %" PRIu64 " is truncated", path, i);
 		e->sec[i].type = type;
 		e->sec[i].flags = flags;
 		/* sh_size as declared, which is not the same number as the

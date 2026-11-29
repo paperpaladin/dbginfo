@@ -667,6 +667,34 @@ Ranked, strongest first:
       Comments naming the invariant stand where the two guards were. 41
       diagnostics now, 26 reached, no change to the 208 checks.
 
+- [x] Hand-build the malformed ELF headers no input in the suite had
+      why: eight of the unreached diagnostics were header refusals, and the
+      reason is structural rather than an oversight. The corruption sweeps
+      mutate the .debug_* sections only and the truncation sweep cuts the file
+      off at the end, so e_ident, e_shoff, e_shentsize and a section's own
+      sh_size and sh_flags were correct in all ~3800 mutants. The one program
+      whose whole input is untrusted had never been given a bad ELF header.
+      done: eight copies of tiny with a few bytes patched, built in the
+      harness: a 32-bit and a big-endian e_ident, a file that stops inside the
+      64-byte header, e_shoff zeroed, e_shentsize 32, extended numbering with
+      the table 8 bytes from the end, and .debug_info with SHF_COMPRESSED set
+      and with sh_size twice the length of the file. Two claims each: we
+      answer for that field and not for another, and readelf reads no
+      compilation unit out of the same file, with a ninth check that the
+      unpatched fixture does give readelf one. "readelf objects" is not the
+      uniform test: for e_shoff zeroed it exits 0 and reports no sections
+      silently.
+      Watched red: deleting the EI_DATA check leaves a big-endian file parsing
+      as little-endian and exiting 0; dropping the flag that marks a section
+      as extending past the end of the file loses the warning.
+      It also found two diagnostics the reachability check could not tell
+      apart. "truncated section header %" and "truncated section header 0"
+      are one sentence with a value substituted, so the first was reported
+      reached by a fixture that cannot reach it. The per-header one is worded
+      with its conversion in the middle now and the matcher requires the whole
+      line: a format ending in a conversion is a prefix pattern.
+      34 of 41 diagnostics reached. 208 -> 217 core checks.
+
 ### Milestone 2 - constructs we currently decline
 
 - [ ] Disassemble DWARF expressions in `DW_AT_location` / `DW_AT_frame_base`
