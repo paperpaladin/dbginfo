@@ -2089,10 +2089,7 @@ EXPECTED_UNREACHED = {
     "dbginfo: out of memory": "no input exhausts malloc",
     "dbginfo: %s: file too large": "needs a file above 2 GiB",
     # Hand-built malformed ELF headers would reach these; no fixture does.
-    "dbginfo: %s: section header % is truncated": "the fit bound refuses first",
     # Reachable in principle by corruption, not reached by these sweeps.
-    "dbginfo: line unit @0x%: extended opcode ends past the unit; "
-    "rest of the program skipped": "the length check above objects first",
 }
 
 # Diagnostics are die() and fprintf(stderr, ...). Adjacent string literals are

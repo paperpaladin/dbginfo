@@ -727,6 +727,23 @@ Ranked, strongest first:
       on a file readelf refuses, which is what the hard invariant forbids.
       37 of 41 diagnostics reached. 219 -> 220 core checks.
 
+- [x] Delete the two refusals that trying to reach them proved unreachable
+      why: both were written down as masked by an earlier check, which is a
+      guess about reachability. Building an input for each is what settles it,
+      and for these two the attempt ended in an argument that they cannot
+      fire.
+      done: the per-section-header truncation refusal cannot run, because the
+      bound above it requires shnum * shentsize to fit between e_shoff and the
+      end of the file while e_shentsize is at least 64 and a header read takes
+      0x30 bytes. And dump_line_prog checked the same quantity twice fifty
+      lines apart: an extended opcode's length is already required to fit the
+      unit, so testing its end against the unit afterwards compares that sum
+      with itself.
+      Measured before deleting, as with the first three: abort() in place of
+      each body left the whole suite green. 39 diagnostics, 37 reached, and
+      the two that are not need a file above 2 GiB or a failed malloc. No
+      change to the 220 checks.
+
 ### Milestone 2 - constructs we currently decline
 
 - [ ] Disassemble DWARF expressions in `DW_AT_location` / `DW_AT_frame_base`

@@ -297,7 +297,7 @@ ok   harness_report_fires (11 FAIL, exit 1, at least 11, 11 named)
 ok   harness_exit_checks_fire (16 FAIL, exit 1, at least 16, 16 named)
 ok   harness_oracle_fires (1 FAIL, exit 1, at least 1, 1 named)
 ok   directory argument errors cleanly
-ok   diagnostics reached (37 of 41 error paths in dbginfo.c; the 4 unreached are written down with a reason each)
+ok   diagnostics reached (37 of 39 error paths in dbginfo.c; the 2 unreached are written down with a reason each)
 ok   self_run_goes_red (against a mute tool: 124 passed, 139 failed, exit 1)
 ok   host total (4 host inputs, 116 checks)
 ok   agreement count (67 core, 44 host)
@@ -722,7 +722,7 @@ conversion, the two sanitizer probes excluded because they are not error
 paths. Two call sites with identical text count once, which is why the five
 `out of memory` deaths are one entry.
 
-37 of 41 are reached. The 4 that are not are written down in `t/run.sh` with
+37 of 39 are reached. The 2 that are not are written down in `t/run.sh` with
 a reason each, rather than allowed as a fraction, so an error path added
 without an input that reaches it turns the suite red, and a path that starts
 being reached turns it red too, as a list that has gone stale. Measured both
@@ -732,7 +732,7 @@ written-down set`, and disabling the two lines that make `cmp.py` append the
 subject's stderr gives `22 of 44` with `no .debug_info section` and `no
 .debug_line section` named as the paths that stopped being covered.
 
-Three of the forty-four were not untested but unreachable, and are gone. A
+Five of the forty-four were not untested but unreachable, and are gone. A
 third arm printing "DWARF version not supported" for a version below 2 sat
 under a check that already refuses anything outside 2 to 5, left behind when
 that check was added by the exhaustive corruption sweep. The other two were
@@ -743,6 +743,17 @@ measured, because an argument of that shape has been wrong here before: with
 all three bodies replaced by `abort()` the whole suite ran green, so no input
 among the roughly 3800 reaches any of them. Two comments naming the invariant
 stand where the guards were.
+
+The other two came out of trying to build inputs for them. A per-section-header
+truncation refusal cannot fire, because the bound above it requires
+`shnum * shentsize` to fit between `e_shoff` and the end of the file while
+`e_shentsize` is at least 64 and a header read takes 0x30 bytes. And the line
+program had two checks on the same quantity fifty lines apart: an extended
+opcode's length is already required to fit the unit, so the later test for its
+end exceeding the unit is that same sum compared again. Both were replaced by
+`abort()` and the whole suite ran green before either was deleted. 39
+diagnostics now, 37 of them reached, and the two that are not need a file
+above 2 GiB or a failed `malloc`.
 
 Eight of them were header refusals, and no input in the suite had ever had a
 wrong ELF header: the corruption sweeps only touch the `.debug_*` sections and

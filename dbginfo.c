@@ -693,14 +693,12 @@ static void elf_load(Elf *e, const char *path)
 		(void)rd_u64(&h);	/* sh_addr */
 		uint64_t off = rd_u64(&h);
 		uint64_t size = rd_u64(&h);
-		/* Worded so that the conversion is not the last thing in it.
-		 * This used to read "truncated section header %" PRIu64, and
-		 * the reachability check cannot tell such a message from
-		 * "truncated section header 0" above: one is the other with a
-		 * value substituted, so every line printed by the first
-		 * matched the pattern of the second. */
-		if (h.err)
-			die("%s: section header %" PRIu64 " is truncated", path, i);
+		/* No per-header truncation check. The bound above requires
+		 * shnum * shentsize to fit between shoff and the end of the
+		 * file, and shentsize is at least 64 while a header read takes
+		 * 0x30 bytes, so every one of these reads is inside the file
+		 * by construction. The refusal that used to sit here could not
+		 * fire at any input, measured with abort() in its place. */
 		e->sec[i].type = type;
 		e->sec[i].flags = flags;
 		/* sh_size as declared, which is not the same number as the
@@ -2082,13 +2080,11 @@ static int dump_line_prog(Elf *e, Rd *r, uint64_t unit_off, int verbose)
 					       " bytes, skipped)\n", sub, elen);
 				break;
 			}
-			if (eend > unit_end) {
-				fprintf(stderr, "dbginfo: line unit @0x%" PRIx64
-				        ": extended opcode ends past the unit;"
-				        " rest of the program skipped\n", unit_off);
-				rc = 0;
-				break;
-			}
+			/* eend cannot exceed unit_end: the check above has
+			 * already required elen <= unit_end - r->pos, and
+			 * eend is that sum. A second refusal stood here and
+			 * could not fire; abort() in its place ran green over
+			 * every mutant in this file. */
 			r->pos = eend;	/* trust the length, not our own decoding */
 			continue;
 		}
