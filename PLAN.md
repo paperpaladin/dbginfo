@@ -710,6 +710,23 @@ Ranked, strongest first:
       status for the wrong reason, which is exactly what nothing could see
       before. 36 of 41 diagnostics reached. 217 -> 219 core checks.
 
+- [x] Reach the truncated-DIE path, which the sweeps mask rather than miss
+      why: the written-down reason for it being unreached was a guess, "the
+      abbrev lookup objects first". The real reason turned out to be the
+      sweep's mutation window.
+      done: one byte, 0xff as the last byte of .debug_info, so the last DIE's
+      abbreviation code is a LEB128 continuation byte running off the end of
+      the section. We say "truncated DIE at 0x53", readelf says "end of data
+      encountered whilst reading LEB".
+      The exhaustive sweep covers that byte and still cannot reach it: it
+      writes 0xff over three bytes at a time and the other two spill into the
+      section the linker put next, .debug_abbrev, whose dump then objects
+      first. A sweep whose window is wider than one byte cannot reach the last
+      byte of a section cleanly, which applies to the other two sweeps too.
+      Watched red by breaking out of the DIE loop in silence instead: exit 0
+      on a file readelf refuses, which is what the hard invariant forbids.
+      37 of 41 diagnostics reached. 219 -> 220 core checks.
+
 ### Milestone 2 - constructs we currently decline
 
 - [ ] Disassemble DWARF expressions in `DW_AT_location` / `DW_AT_frame_base`

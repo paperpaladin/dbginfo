@@ -52,7 +52,7 @@ host_now=0        # set while a host-dependent input is being checked
 # mute tool, plus the host and agreement totals, plus this check itself. If a host input's passes ever leak
 # into the core counter, or a check is added to a core fixture without the
 # arithmetic being redone, this goes red.
-core_expected=219
+core_expected=220
 ok()   { if [ "$host_now" -eq 1 ]; then hpass=$((hpass+1)); else pass=$((pass+1)); fi
          printf 'ok   %s\n' "$*"; }
 bad()  { fail=$((fail+1))
@@ -1821,6 +1821,18 @@ for secname, out_name in (('.debug_info', 'resinfo'),
     off, = struct.unpack_from('<Q', b, sec[secname] + 0x18)
     struct.pack_into('<I', b, off, 0xfffffff0)
     open(out + '/' + out_name, 'wb').write(bytes(b))
+
+# One byte: a LEB128 continuation byte as the last byte of .debug_info, so the
+# abbreviation code of the last DIE runs off the end of the section. The
+# exhaustive sweep writes 0xff over three bytes at a time and spills the other
+# two into whatever section the linker put next, which here is .debug_abbrev:
+# the abbrev dump then objects first and this path never prints. A sweep whose
+# window is wider than one byte cannot reach the last byte of a section
+# cleanly.
+b = bytearray(d)
+off, size = struct.unpack_from('<QQ', b, info + 0x18)
+b[off + size - 1] = 0xff
+open(out + '/dieeof', 'wb').write(bytes(b))
 PY
 if python3 "$work/elfmut.py" "$work/tiny" "$work/elfmut"; then
 	pcu=$(readelf --debug-dump=info "$work/tiny" 2>/dev/null \
@@ -1871,7 +1883,8 @@ unpatched file all ten are built from)"
 	# leaves the info dump reading its CU perfectly well. readelf warns and
 	# exits nonzero on the dump that reads the broken section.
 	for spec in "resinfo info CU @0x0: reserved length" \
-	            "resline rawline line unit @0x0: reserved length"; do
+	            "resline rawline line unit @0x0: reserved length" \
+	            "dieeof info truncated DIE at"; do
 		mname=${spec%% *}; mrest=${spec#* }
 		mdump=${mrest%% *}; mmsg=${mrest#* }
 		mout=$(timeout 10 "$DD" --all "$work/elfmut/$mname" 2>&1 >/dev/null)
@@ -2078,7 +2091,6 @@ EXPECTED_UNREACHED = {
     # Hand-built malformed ELF headers would reach these; no fixture does.
     "dbginfo: %s: section header % is truncated": "the fit bound refuses first",
     # Reachable in principle by corruption, not reached by these sweeps.
-    "dbginfo: CU @0x%: truncated DIE at 0x%": "the abbrev lookup objects first",
     "dbginfo: line unit @0x%: extended opcode ends past the unit; "
     "rest of the program skipped": "the length check above objects first",
 }
