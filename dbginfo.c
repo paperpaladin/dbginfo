@@ -94,10 +94,17 @@ static uint64_t rd_uleb(Rd *r)
 		shift += 7;
 		if (!(b & 0x80))
 			return v;
-		if (shift > 128) {	/* absurd: malformed, not just large */
-			r->err = 1;
-			return 0;
-		}
+		/* No ceiling on the number of bytes. There used to be one at
+		 * shift > 128, about nineteen bytes, and it refused an
+		 * encoding readelf reads: a padded ULEB128 is a long run of
+		 * 0x80 bytes and binutils consumes all of them, ignoring the
+		 * bits above 64 as this does. Measured on a hand-assembled
+		 * abbrev table whose tag is padded to 25 bytes, where readelf
+		 * prints DW_TAG_compile_unit and we printed "bad abbrev table
+		 * at 0x0" and exited 1, and again at 200 and 2000 bytes, where
+		 * readelf is still happy. The loop is bounded without a
+		 * constant: every pass consumes a byte and the cursor refuses
+		 * to read past the end of the section. */
 	}
 }
 
@@ -119,10 +126,7 @@ static int64_t rd_sleb(Rd *r)
 		shift += 7;
 		if (!(b & 0x80))
 			break;
-		if (shift > 128) {
-			r->err = 1;
-			return 0;
-		}
+		/* As above: the cursor is the bound. */
 	}
 	if (shift < 64 && (b & 0x40))
 		v |= ~(uint64_t)0 << shift;

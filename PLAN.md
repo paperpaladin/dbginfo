@@ -744,6 +744,23 @@ Ranked, strongest first:
       the two that are not need a file above 2 GiB or a failed malloc. No
       change to the 220 checks.
 
+- [x] Check the remaining made-up ceilings, starting with the LEB128 one
+      why: the shnum bound found last session was a count against an absolute
+      offset, and that was one of three. The shape has hidden a real defect in
+      five of the nine repositories it has been looked for in, so the rest of
+      the constants here are worth the same treatment.
+      done: rd_uleb and rd_sleb refused any LEB128 longer than about nineteen
+      bytes, "shift > 128", which the comment beside it called absurd rather
+      than malformed. readelf reads a padded ULEB128 at 15, 25, 200 and 2000
+      bytes, printing the tag and ignoring the bits above 64 as we do; we
+      printed "bad abbrev table at 0x0" and exited 1 on the 25-byte one. A
+      table readelf reads and we refuse is the wrong side of the invariant.
+      Both ceilings deleted rather than raised, since the loop needs no
+      constant: each pass consumes a byte and the cursor stops at the end of
+      the section. abbrevsyn's second declaration now carries a code padded to
+      25 bytes, and restoring the ceiling fails abbrevsyn abbrev_exit and
+      abbrevsyn abbrev. No new checks, 220.
+
 ### Milestone 2 - constructs we currently decline
 
 - [ ] Disassemble DWARF expressions in `DW_AT_location` / `DW_AT_frame_base`

@@ -199,7 +199,13 @@ cat > "$work/src/abbrev.s" <<'ASM'
 	.sleb128 -3		/* ... with a negative value */
 	.uleb128 0
 	.uleb128 0
-	.uleb128 2		/* code 2, declared second */
+	/* code 2 again, padded to 25 bytes: a run of 0x80 continuation bytes
+	 * carrying no payload is a legal if pointless ULEB128, and readelf
+	 * reads it. dbginfo had a ceiling at nineteen bytes and refused the
+	 * whole table. */
+	.byte 0x82,0x80,0x80,0x80,0x80,0x80,0x80,0x80,0x80,0x80,0x80,0x80
+	.byte 0x80,0x80,0x80,0x80,0x80,0x80,0x80,0x80,0x80,0x80,0x80,0x80
+	.byte 0x00
 	.uleb128 0x4201		/* vendor tag */
 	.byte	0		/* no children */
 	.uleb128 0x49		/* DW_AT_type */

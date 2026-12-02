@@ -920,6 +920,21 @@ allocated at all, and a negative `DW_FORM_implicit_const`. It contributes 5
 checks and is the only place the unknown-code paths are reached when no wild
 binary is installed.
 
+Its second declaration's code is padded to 25 bytes, which is where a made-up
+ceiling turned up. `rd_uleb` refused any LEB128 longer than about nineteen
+bytes, `shift > 128`, described in its own comment as "absurd: malformed, not
+just large". A padded ULEB128 is a run of 0x80 continuation bytes carrying no
+payload, and readelf reads one: at 15, 25, 200 and 2000 bytes it prints
+`DW_TAG_compile_unit` for a tag padded that way, ignoring the bits above 64
+exactly as we do. We printed `bad abbrev table at 0x0` and exited 1 on the
+25-byte one, refusing a table readelf reads, which is the wrong side of the
+hard invariant.
+
+The ceiling is gone rather than raised. The loop needs no constant: every pass
+consumes a byte and the cursor refuses to read past the end of the section, so
+the bound is the section's own length. Restoring the ceiling fails
+`abbrevsyn abbrev_exit` and `abbrevsyn abbrev`.
+
 ## Status
 
 Works, and agrees with readelf on every fact it prints.
