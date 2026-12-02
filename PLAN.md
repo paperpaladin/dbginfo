@@ -776,6 +776,34 @@ Ranked, strongest first:
       2 GiB stays untested, and the README says so rather than implying the
       new bound was exercised. No new checks, 220.
 
+- [x] Look for a fix that did not travel, and give ref_addr a fixture
+      why: three instances have been found here already, one of which would
+      have come back in new code one loop below the comment explaining why it
+      was wrong. The sites worth checking are the ones where the same rule is
+      written twice.
+      done: four pairs checked, three of them clean. The two LEB128 readers
+      both had the length ceiling and both were fixed in the same commit above.
+      dump_abbrev's tail handling agrees with readelf, measured by shrinking
+      .debug_abbrev by one, two, three and five bytes and running --abbrev
+      alone, which is a case the sweeps cannot reach because --all lets the
+      info dump object first: readelf says "section not zero terminated" and
+      we refuse. print_val names an enumerated value in both arms that can
+      carry one.
+      The fourth was ref_check being applied to the CU-relative forms and not
+      to DW_FORM_ref_addr. Measured instead of assumed: readelf prints a
+      ref_addr of 0x7fffffff in a 45-byte .debug_info as <0x7fffffff> and
+      exits 0, so checking it would be disagreeing with the oracle. Nothing to
+      make travel.
+      What was wrong there was the coverage. gcc emits ref_addr only across
+      CUs, neither multi-CU fixture here has such a reference, and the wild
+      binary's 36262 type references are all ref_addr, so the whole form was
+      reached by host state alone. refsyn is a hand-assembled CU with one
+      ref_addr that lands on a DIE and one that points past the end of the
+      section, both of which both tools must print the same way. Applying
+      ref_check to ref_addr, which is the plausible wrong fix, now fails
+      refsyn refs in the core rather than only wild type_targets.
+      220 -> 222 core checks.
+
 ### Milestone 2 - constructs we currently decline
 
 - [ ] Disassemble DWARF expressions in `DW_AT_location` / `DW_AT_frame_base`

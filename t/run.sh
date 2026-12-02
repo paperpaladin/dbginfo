@@ -52,7 +52,7 @@ host_now=0        # set while a host-dependent input is being checked
 # mute tool, plus the host and agreement totals, plus this check itself. If a host input's passes ever leak
 # into the core counter, or a check is added to a core fixture without the
 # arithmetic being redone, this goes red.
-core_expected=220
+core_expected=222
 ok()   { if [ "$host_now" -eq 1 ]; then hpass=$((hpass+1)); else pass=$((pass+1)); fi
          printf 'ok   %s\n' "$*"; }
 bad()  { fail=$((fail+1))
@@ -302,6 +302,72 @@ gen_base() {   # gen_base NAME ROOTBASE NESTEDBASE
 }
 basesyn=$(gen_base basesyn 8 12)
 basesyn_rev=$(gen_base basesyn_rev 12 8)
+
+# A third hand-assembled fixture, for DW_FORM_ref_addr.
+#
+# ref_check resolves a CU-relative reference against the index of DIE offsets
+# the prescan builds, and DW_FORM_ref_addr is section-relative and gets no such
+# check. That asymmetry was worth looking at as a fix that did not travel, and
+# the measurement says otherwise: readelf prints a ref_addr of 0x7fffffff in a
+# 45-byte section as <0x7fffffff> and exits 0, so naming it unresolved would be
+# us disagreeing with the oracle rather than catching anything.
+#
+# What was wrong is that no fixture built here contained a ref_addr at all. gcc
+# emits it only across CUs and neither multi-CU fixture here has a cross-unit
+# reference, so the form was reached by the wild binary alone, which is
+# whatever third-party file this machine ships. That is coverage arriving with
+# the machine, and it is what this fixture replaces: one reference that lands
+# on a DIE and one that points past the end of the section, both of which both
+# tools have to print the same way.
+cat > "$S/ref.s" <<'ASM'
+	.section	.debug_abbrev,"",@progbits
+	.uleb128 1
+	.uleb128 0x11		/* DW_TAG_compile_unit */
+	.byte	1
+	.uleb128 0x03		/* DW_AT_name */
+	.uleb128 0x08		/* DW_FORM_string */
+	.uleb128 0
+	.uleb128 0
+	.uleb128 2
+	.uleb128 0x34		/* DW_TAG_variable */
+	.byte	0
+	.uleb128 0x03
+	.uleb128 0x08
+	.uleb128 0x49		/* DW_AT_type */
+	.uleb128 0x10		/* DW_FORM_ref_addr, section-relative */
+	.uleb128 0
+	.uleb128 0
+	.uleb128 3
+	.uleb128 0x24		/* DW_TAG_base_type */
+	.byte	0
+	.uleb128 0x03
+	.uleb128 0x08
+	.uleb128 0
+	.uleb128 0
+	.byte	0
+
+	.section	.debug_info,"",@progbits
+	.long	.Lrcu_end - .Lrcu_start
+.Lrcu_start:
+	.short	5		/* version */
+	.byte	1		/* DW_UT_compile */
+	.byte	8		/* address_size */
+	.long	0		/* debug_abbrev_offset */
+	.uleb128 1
+	.asciz	"refsyn"
+	.uleb128 2
+	.asciz	"good"
+	.long	.Lrbase - .debug_info	/* resolves to the base_type below */
+	.uleb128 2
+	.asciz	"bad"
+	.long	0x7fffffff		/* past the end of the section */
+.Lrbase:
+	.uleb128 3
+	.asciz	"int"
+	.uleb128 0
+.Lrcu_end:
+ASM
+refsyn=$(build refsyn gcc -c "$S/ref.s")
 
 # ---------------------------------------------------------------- extractor
 cat > "$work/cmp.py" <<'PY'
@@ -1958,6 +2024,42 @@ for bs in $basesyn $basesyn_rev; do
 		bad "$bs names: readelf [$rn] ours [$mn]"
 	fi
 done
+
+# DW_FORM_ref_addr, including one that points past the end of .debug_info.
+# Two claims: readelf still finds both references in the fixture, and the two
+# tools print the same pair. The second is what pins the asymmetry with
+# ref_check as deliberate: readelf prints the dangling one bare and so do we.
+if [ -n "$refsyn" ]; then
+	readelf --debug-dump=info "$work/$refsyn" >"$work/refsyn.re" \
+		2>"$work/refsyn.err"
+	rerc=$?
+	rt=$(sed -n 's/.*DW_AT_type *: *//p' "$work/refsyn.re" | tr -d ' ' \
+		| tr '\n' ' ')
+	"$DD" --info "$work/$refsyn" >"$work/refsyn.mine" 2>>"$diag"
+	mrc=$?
+	mt=$(sed -n 's/^ *DW_AT_type = *//p' "$work/refsyn.mine" | tr -d ' ' \
+		| tr '\n' ' ')
+	nrt=$(printf '%s' "$rt" | wc -w)
+	if [ "$rerc" -ne 0 ] || [ -s "$work/refsyn.err" ]; then
+		bad "refsyn oracle (readelf exited $rerc," \
+		    "$(wc -c < "$work/refsyn.err") bytes on stderr)"
+	elif [ "$nrt" -ne 2 ]; then
+		bad "refsyn oracle: readelf found $nrt DW_AT_type values," \
+		    "expected 2, so the fixture no longer holds a ref_addr" \
+		    "that resolves and one that does not"
+	else
+		ok "refsyn oracle (readelf reads both ref_addr values: $rt)"
+	fi
+	if [ "$mrc" -ne 0 ]; then
+		bad "refsyn refs: dbginfo exited $mrc"
+	elif [ "$rt" = "$mt" ]; then
+		ok "refsyn refs ($rt both tools, exit 0 each)"
+	else
+		bad "refsyn refs: readelf [$rt] ours [$mt]"
+	fi
+else
+	bad "refsyn: the hand-assembled ref_addr fixture did not build"
+fi
 
 # --------------------------------------------- the harness's own assertions
 # Every green line above is a claim that an assertion ran and agreed. Nothing
