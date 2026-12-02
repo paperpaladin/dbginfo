@@ -761,6 +761,21 @@ Ranked, strongest first:
       25 bytes, and restoring the ceiling fails abbrevsyn abbrev_exit and
       abbrevsyn abbrev. No new checks, 220.
 
+- [x] Replace read_file's 2 GiB ceiling with the bound the arithmetic needs
+      why: the second made-up constant of the same shape, and the one with the
+      most slack under it. readelf has no such limit, so a file between 2 GiB
+      and whatever this machine can allocate is one we refuse and the oracle
+      reads.
+      done: measured first, by moving it. At 256 KiB all 220 core checks still
+      pass and the only input that notices is the wild binary, which is host
+      state, so a clone would not have noticed the constant moving by four
+      orders of magnitude. At 64 KiB the overread gate is what goes red, since
+      its probe reads dbginfo's own 172 KB binary.
+      The bound is cap > SIZE_MAX / 2 now, which is the real one: what must
+      not happen is the capacity doubling past the top of size_t. A file above
+      2 GiB stays untested, and the README says so rather than implying the
+      new bound was exercised. No new checks, 220.
+
 ### Milestone 2 - constructs we currently decline
 
 - [ ] Disassemble DWARF expressions in `DW_AT_location` / `DW_AT_frame_base`

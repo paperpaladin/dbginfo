@@ -2093,7 +2093,7 @@ EXPECTED_UNREACHED = {
     # No input can exhaust memory on purpose, and a fixture that could would
     # be a fixture about malloc rather than about DWARF.
     "dbginfo: out of memory": "no input exhausts malloc",
-    "dbginfo: %s: file too large": "needs a file above 2 GiB",
+    "dbginfo: %s: file too large": "needs a file above half of size_t",
     # Hand-built malformed ELF headers would reach these; no fixture does.
     # Reachable in principle by corruption, not reached by these sweeps.
 }

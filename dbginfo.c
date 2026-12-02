@@ -552,7 +552,17 @@ static uint8_t *read_file(const char *path, size_t *out_len)
 	uint8_t *buf = xmalloc(cap);
 	for (;;) {
 		if (len == cap) {
-			if (cap > (size_t)1 << 31)
+			/* The bound is the arithmetic's own, not a made-up
+			 * ceiling. It used to refuse at 2 GiB, which readelf
+			 * has no equivalent of, and the suite could not see
+			 * that constant at any value it could be given: with
+			 * it lowered to 256 KiB all 220 core checks still
+			 * passed and only the wild binary, which is whatever
+			 * this machine happens to ship, noticed. A clone with
+			 * no wild binary would not have noticed at all. What
+			 * cannot be allowed is cap doubling past the top of
+			 * size_t. */
+			if (cap > SIZE_MAX / 2)
 				die("%s: file too large", path);
 			cap *= 2;
 			uint8_t *nb = realloc(buf, cap);

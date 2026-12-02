@@ -935,6 +935,22 @@ consumes a byte and the cursor refuses to read past the end of the section, so
 the bound is the section's own length. Restoring the ceiling fails
 `abbrevsyn abbrev_exit` and `abbrevsyn abbrev`.
 
+`read_file` had the same shape and a bigger number. It refused any file above
+2 GiB, which readelf has no equivalent of, and the suite could not see that
+constant at any value it might be given: lowered to 256 KiB, all 220 core
+checks still passed and the only input that noticed was the wild binary, which
+is whatever third-party file with debug info this machine happens to ship. A
+clone without one would not have noticed at all. At 64 KiB the `overread` gate
+is what goes red, because its probe reads dbginfo's own 172 KB binary and
+never reaches the planted read.
+
+The bound there is now the arithmetic's own, `cap > SIZE_MAX / 2`, since what
+must not happen is the capacity doubling past the top of `size_t`. A file
+above 2 GiB is still untested: a fixture that size is not something to put in
+a suite, so what is established is that the old constant was invisible to
+every check and that the new one is the limit of the machine rather than a
+guess.
+
 ## Status
 
 Works, and agrees with readelf on every fact it prints.
