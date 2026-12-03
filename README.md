@@ -292,26 +292,28 @@ ok   elfhdr resline (exit 1, line unit @0x0: reserved length; readelf --debug-du
 ok   elfhdr dieeof (exit 1, truncated DIE at; readelf --debug-dump=info objects too)
 ok   basesyn oracle (readelf warns about the duplicate base and resolves 3 indexed names)
 ok   basesyn names (beta beta beta , both tools exit 0)
+ok   refsyn oracle (readelf reads both ref_addr values: <0x27> <0x7fffffff> )
+ok   refsyn refs (<0x27> <0x7fffffff>  both tools, exit 0 each)
 ok   harness_floors_fire (14 FAIL, exit 1, at least 10, 10 named)
 ok   harness_report_fires (11 FAIL, exit 1, at least 11, 11 named)
 ok   harness_exit_checks_fire (16 FAIL, exit 1, at least 16, 16 named)
 ok   harness_oracle_fires (1 FAIL, exit 1, at least 1, 1 named)
 ok   directory argument errors cleanly
 ok   diagnostics reached (37 of 39 error paths in dbginfo.c; the 2 unreached are written down with a reason each)
-ok   self_run_goes_red (against a mute tool: 124 passed, 139 failed, exit 1)
+ok   self_run_goes_red (against a mute tool: 125 passed, 140 failed, exit 1)
 ok   host total (4 host inputs, 116 checks)
 ok   agreement count (67 core, 44 host)
 ok   required constructs (34 of 34 reached by the fixtures built here)
-ok   core total (220 checks from inputs built here)
+ok   core total (222 checks from inputs built here)
 
 plus 116 passed from inputs this machine happens to have: d64 cpp5 c5 wild
 of which 67 and 44 compare a fact against readelf; the rest read one
 tool alone, sweep for crashes, or check this file
-220 passed, 0 failed
+222 passed, 0 failed
 ```
 
-Two numbers, and which one is which matters more than either. 336 checks ran.
-220 of them come from inputs this file builds from source, and that is the
+Two numbers, and which one is which matters more than either. 338 checks ran.
+222 of them come from inputs this file builds from source, and that is the
 headline, because it is the figure a fresh clone reproduces on any machine
 with gcc. The other 116 come from four inputs that are host state: `-gdwarf64`
 needs gcc 11, `cpp5` needs g++, `c5` needs clang, and `wild` is whatever
@@ -327,11 +329,11 @@ arriving with the host, which is what `classv` and `zstdf` were each found
 doing.
 
 Re-measured on a fresh clone with the four conditions forced false, after the
-figures moved: `220 passed, 0 failed`, the same headline as here, with
+figures moved: `222 passed, 0 failed`, the same headline as here, with
 `host total (0 host inputs, 0 checks)`, a `plus` line reading 0, and four
 `SKIP` lines naming 64-bit DWARF, templates and `DW_AT_specification`,
 `DW_FORM_strx`/`addrx` with the `str_offsets_base` prescan, and the
-third-party producer. A clone with all four present prints the 220 and 116 in
+third-party producer. A clone with all four present prints the 222 and 116 in
 the transcript above. `core total` gates the two counters against each other against a
 literal written beside them in `t/run.sh`: deleting the line that routes a
 host input's passes into the host counter gives `FAIL core total: counted 238,
@@ -348,17 +350,17 @@ now gives `FAIL host total: 4 host inputs accounted for 4 checks, expected
 88`, measured when the host contributed 88. On a clone with no g++, no clang, no gcc 11 and no third-party binary it
 expects 0 of them and says so.
 
-A third number says what the headline is not. Of the 220 core checks, 67 put
+A third number says what the headline is not. Of the 222 core checks, 67 put
 a fact dbginfo printed beside the same fact from readelf: eleven comparisons on
 each of the six fixtures built here, plus the one `abbrevsyn` can make. The
-other 153 read readelf alone (the eleven floors, `oracle_clean`, the
+other 155 read readelf alone (the eleven floors, `oracle_clean`, the
 required-construct list and the two oracle preconditions), or dbginfo
 alone (its four exit statuses and the three sweeps), or both without comparing
 a fact (the shrink-accept classification, which asks readelf whether it
 objects to the same mutant, and the nested-base pair), or neither
 (`check_count`, the two totals, this file running itself against a mute
 tool, and the diagnostic-reachability check). Every one of them can fail and several have, but none of them is an
-agreement with readelf, and `220 passed` should not be read as 220 of those.
+agreement with readelf, and `222 passed` should not be read as 222 of those.
 `sqlr` is where this question comes from: 52 of its 194 "agreements with
 SQLite" turned out never to invoke the program under test at all.
 
@@ -831,7 +833,7 @@ from `dbginfo.c`. The key it looked them up by still held the invisible
 separator standing in for a `PRI*` macro, so no entry could match the text a
 human had typed.
 
-The block above shows 112 of the 336 `ok` lines the suite prints, and only its
+The block above shows 114 of the 338 `ok` lines the suite prints, and only its
 total line and the lines it does show are current. The 20 missing from it
 first were the `subprogram_pcs` and `subprogram_pcs_nonempty` pairs, one of
 each per fixture; the 33 after that were the `abbrev_exit`, `abbrev` and
@@ -842,12 +844,12 @@ four floors; then 11 for `check_count` per binary; the last 30 are
 per fixture. Said here instead of quietly regenerated, because the gap is the
 useful fact: a transcript is evidence only for as long as someone re-pastes
 it, and ten fixtures times twenty-nine checks, plus five for `abbrevsyn`, plus
-four for the two nested-base fixtures, plus two for `shdrbomb`, plus twelve for the
+four for the two nested-base fixtures, plus two for `refsyn`, plus two for `shdrbomb`, plus twelve for the
 patched ELF files, plus four usage checks, plus nine robustness checks, plus the required-construct list, plus four harness
 self-checks, plus the self-run against a mute tool, plus the two totals and
 the agreement count, is the arithmetic a reader should be able to do.
 
-`make test-asan` reruns all 336 under `-fsanitize=address,undefined` (also
+`make test-asan` reruns all 338 under `-fsanitize=address,undefined` (also
 clean), with `-DDBGINFO_SECTION_COPY` so that every section boundary in that
 run is an allocation boundary. `ASAN_OPTIONS=exitcode=42` is load-bearing there: ASan's default exit
 status on a report is 1, also our own "malformed input" status, so
@@ -868,7 +870,7 @@ the probe's own `printf` - and exit 0. With one `realloc` down to `len` after
 the read loop the same read is a `heap-buffer-overflow`, `READ of size 1`,
 `0 bytes after 16928-byte region`, exit 42.
 
-`make overread` is that probe as a gate, counted separately from the 336
+`make overread` is that probe as a gate, counted separately from the 338
 because it is a claim about the sanitizer rather than about DWARF. It is run
 by `make test`. Deleting the `realloc` turns it red and leaves the oracle
 suite reporting its full total, which is the point: nothing else in
@@ -887,7 +889,7 @@ every section length comes out of the file.
 exactly its own size after the section names are resolved, and the same plant
 is then `heap-buffer-overflow`, `READ of size 1`, `0 bytes after 35611-byte
 region`. Output is byte-identical both ways. `dbginfo-asan` is built with the
-flag, so `make test-asan` runs all 336 checks with section boundaries the
+flag, so `make test-asan` runs all 338 checks with section boundaries the
 sanitizer can see, and `make secread` is the gate, run by `make test`: it
 compiles the plant with the copy and fails unless the report arrives. Without
 the copy that gate cannot pass, which is the measurement rather than a
@@ -950,6 +952,38 @@ above 2 GiB is still untested: a fixture that size is not something to put in
 a suite, so what is established is that the old constant was invisible to
 every check and that the new one is the limit of the machine rather than a
 guess.
+
+### DW_FORM_ref_addr, and a fix that had nowhere to travel
+
+`ref_check` resolves a CU-relative reference against the index of DIE offsets
+the prescan builds, and names it `<unresolved ...>` when the offset lands on no
+DIE. `DW_FORM_ref_addr` is section-relative and gets no such check, which
+looked like the next instance of a fix that had not travelled. It is not. A
+hand-assembled CU whose `DW_AT_type` is a `ref_addr` of `0x7fffffff` in a
+45-byte `.debug_info` makes readelf print `<0x7fffffff>` and exit 0, so
+checking it would be disagreeing with the oracle rather than catching
+something. Nothing to fix, measured rather than argued.
+
+What was wrong is where the form was reached from. gcc emits `ref_addr` only
+for a reference that crosses a CU boundary, neither multi-CU fixture here has
+one, and the wild binary's 36262 type references are all `ref_addr`. So the
+entire form was exercised by whatever third-party binary this machine happens
+to ship, which is the coverage-arrives-with-the-machine defect in its usual
+shape: a clone without one would have had no `ref_addr` anywhere.
+
+`refsyn` is that fixture, with one reference that lands on a DIE and one that
+points past the end of the section, and the check requires both tools to print
+the same pair. Applying `ref_check` to `ref_addr` as well, which is the
+plausible wrong fix, now fails `refsyn refs` in the core instead of only
+`wild type_targets` on a machine that has a wild binary.
+
+Three other pairs were checked for the same shape and were clean. The two
+LEB128 readers both had the length ceiling and both were fixed together.
+`dump_abbrev`'s tail handling agrees with readelf: shrinking `.debug_abbrev`
+by one, two, three and five bytes and running `--abbrev` alone, which the
+sweeps cannot do because `--all` lets the info dump object first, gives
+"section not zero terminated" from readelf and a refusal from us. And
+`print_val` names an enumerated value in both of the arms that can carry one.
 
 ## Status
 
