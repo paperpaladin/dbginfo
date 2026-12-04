@@ -804,6 +804,27 @@ Ranked, strongest first:
       refsyn refs in the core rather than only wild type_targets.
       220 -> 222 core checks.
 
+- [x] Gate the UBSan halt flag, and plant the two reads nothing had planted
+      why: the over-read gate landed here last session and the question left
+      open is the one psh answered elsewhere: a sanitizer finding can be loud
+      and still unheard. make test-asan sets halt_on_error=1 and nothing
+      checked that it was doing anything.
+      done: make ubshalt, run by make test like the other two gates. A read
+      one past std_len[256] in the line-program reader must exit exactly 86;
+      exitcode=86 is consulted only when UBSan halts, and dbginfo's own
+      statuses are 0, 1 and 2 while ASan's report exits 1 here, so 86 can only
+      mean a halt. Dropping halt_on_error from that line gives "exited 1, not
+      86".
+      The same plant settles the buffer question. ASan cannot see it: std_len
+      is a local array and the read stays inside the frame's own object, which
+      is confine's measured blind case. Every fixed-size array in dbginfo.c is
+      a local of that kind and none is a struct member, so there is no
+      httpd-shaped buffer here. The one allocation that could have been
+      rounded up is the section table, and a planted read at e->sec[e->nsec]
+      is heap-buffer-overflow immediately. Both planted rather than argued.
+      make test-asan is green at 338 with no runtime-error line in it. No new
+      checks in t/run.sh, 222.
+
 ### Milestone 2 - constructs we currently decline
 
 - [ ] Disassemble DWARF expressions in `DW_AT_location` / `DW_AT_frame_base`

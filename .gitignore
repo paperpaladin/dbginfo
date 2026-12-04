@@ -4,3 +4,4 @@ dbginfo-asan
 *.bin
 dbginfo-probe
 dbginfo-secprobe
+dbginfo-ubsprobe

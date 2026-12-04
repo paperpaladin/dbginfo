@@ -1777,6 +1777,19 @@ static int dump_line_prog(Elf *e, Rd *r, uint64_t unit_off, int verbose)
 		return 0;
 	}
 	uint8_t std_len[256] = { 0 };
+#ifdef DBGINFO_PLANT_UBSAN
+	/* Not a defect: a deliberate read one past a fixed array, compiled in
+	 * only for `make ubshalt`. ASan cannot see this one at all, since it is
+	 * a stack array and the read stays within the frame's own object;
+	 * UBSan can, and by default it PRINTS and carries on, which is how psh
+	 * passed a whole suite with a sanitizer finding on stderr. The gate
+	 * requires the run to halt, not merely to complain. */
+	{
+		volatile size_t plant = sizeof std_len;
+		fprintf(stderr, "dbginfo: probe: byte past std_len = 0x%02x\n",
+		        std_len[plant]);
+	}
+#endif
 	for (unsigned i = 1; i < opcode_base; i++)
 		std_len[i] = rd_u8(r);
 	if (r->err)

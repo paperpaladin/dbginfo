@@ -26,6 +26,7 @@ dbginfo-asan: dbginfo.c
 test: dbginfo
 	@$(MAKE) --no-print-directory overread
 	@$(MAKE) --no-print-directory secread
+	@$(MAKE) --no-print-directory ubshalt
 	./t/run.sh
 
 # A buffer larger than its data turns the sanitizer off. read_file trims the
@@ -74,6 +75,33 @@ secread: dbginfo.c dbginfo
 	fi
 	@rm -f dbginfo-secprobe
 
+# UBSan reports and then CONTINUES by default, so a finding can reach stderr
+# while the program exits 0 and a harness that compares stdout and an exit
+# status stays green: psh passed its whole suite that way, with "index 16 out
+# of bounds" printed and nothing reading it. test-asan sets halt_on_error=1,
+# and this gate is the claim that the setting does what it says. The plant is a
+# read one past std_len[256] in the line-program reader, which ASan cannot see
+# at all, the array being a local whose end is inside the frame's own object.
+# exitcode=86 is only consulted when UBSan halts, so requiring exactly 86
+# distinguishes halting from printing: without halt_on_error the same probe
+# exits 0.
+ubshalt: dbginfo.c dbginfo
+	@$(CC) -std=c11 -Wall -Wextra $(ASAN) -DDBGINFO_PLANT_UBSAN \
+	  -o dbginfo-ubsprobe dbginfo.c
+	@ASAN_OPTIONS=detect_leaks=0 \
+	 UBSAN_OPTIONS=halt_on_error=1:exitcode=86 \
+	 ./dbginfo-ubsprobe --line ./dbginfo >/dev/null 2>&1; \
+	rc=$$?; \
+	if [ "$$rc" -eq 86 ]; then \
+	  echo '[ubshalt] UBSan halts on a report rather than printing and going on'; \
+	else \
+	  echo "FAIL [ubshalt] a read one past a fixed array exited $$rc, not 86:"; \
+	  echo '      UBSan is reporting and continuing, so a finding during'; \
+	  echo '      make test-asan would print to stderr and leave the suite green'; \
+	  rm -f dbginfo-ubsprobe; exit 1; \
+	fi
+	@rm -f dbginfo-ubsprobe
+
 # exitcode=42 is load-bearing: ASan's default exit status on a report is 1,
 # which is also our own "malformed input" status, so without it the harness
 # would wave a real memory error through as a clean diagnostic.
@@ -83,6 +111,6 @@ test-asan: dbginfo-asan
 	DD=$(CURDIR)/dbginfo-asan ./t/run.sh
 
 clean:
-	rm -f dbginfo dbginfo-asan dbginfo-probe dbginfo-secprobe
+	rm -f dbginfo dbginfo-asan dbginfo-probe dbginfo-secprobe dbginfo-ubsprobe
 
-.PHONY: all test test-asan overread secread clean
+.PHONY: all test test-asan overread secread ubshalt clean
