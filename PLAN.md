@@ -825,6 +825,16 @@ Ranked, strongest first:
       make test-asan is green at 338 with no runtime-error line in it. No new
       checks in t/run.sh, 222.
 
+- [x] Drop the flag the deleted version branch was the only writer of
+      why: deleting that branch left dump_cu with an out-parameter nothing
+      assigns, so the build carried a -Wunused-parameter warning and dump_info
+      ended in "return !bad" where bad could only be 0. A warning in the build
+      is the kind of thing that is read as noise after the second time it
+      appears.
+      done: the parameter and the local are gone and dump_info returns 1 on
+      the path that used to consult it, which is what it already did. No
+      behaviour change and no new checks, 222.
+
 ### Milestone 2 - constructs we currently decline
 
 - [ ] Disassemble DWARF expressions in `DW_AT_location` / `DW_AT_frame_base`

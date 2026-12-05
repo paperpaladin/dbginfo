@@ -1336,7 +1336,7 @@ static const char *ut_name(uint64_t ut)
 }
 
 /* Returns 0 on a parse error (message already printed). */
-static int dump_cu(Elf *e, Rd *r, uint64_t cu_off, int *bad)
+static int dump_cu(Elf *e, Rd *r, uint64_t cu_off)
 {
 	Cu cu = { 0 };
 	cu.cu_off = cu_off;
@@ -1590,10 +1590,9 @@ static int dump_info(Elf *e)
 #endif
 	printf("== .debug_info (%zu bytes) ==\n", e->info->size);
 	Rd r = rd_at(e->info->data, e->info->size, 0);
-	int bad = 0;
 	while (r.pos + 4 <= e->info->size) {
 		uint64_t off = r.pos;
-		if (!dump_cu(e, &r, off, &bad))
+		if (!dump_cu(e, &r, off))
 			return 0;
 		/* No progress check here. dump_cu reads a 4-byte length
 		 * before anything else and on success leaves the cursor at
@@ -1613,7 +1612,7 @@ static int dump_info(Elf *e)
 		        e->info->size - r.pos);
 		return 0;
 	}
-	return !bad;
+	return 1;
 }
 
 static int dump_abbrev(Elf *e)
