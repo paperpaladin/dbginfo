@@ -907,3 +907,30 @@ Ranked, strongest first:
       why: truncation and strided corruption are blunt; a fuzzer that mutates
       length fields and abbrev codes specifically would find the loop or
       over-read the sweeps have not.
+      landed: the unit headers, enumerated rather than seeded. One mutant per
+      (unit, field, value) over the unit length, version, unit_type,
+      address_size, abbrev offset and root abbrev code in .debug_info, and the
+      length, version, address_size, header_length, minimum_instruction_length,
+      line_range and opcode_base in .debug_line: 59 mutants over tiny, 118
+      runs, accepts classified through the same classify_accept as the other
+      three sweeps. No seed, because a seeded sample has to prove the seed is
+      not ignored, which is the derx check that passed while --seed was
+      unwired; an enumeration has nothing to ignore. The mutants are checked
+      instead: all 59 differ from the victim and no two are equal, watched red
+      by making the generator write the victim unchanged, which gives "59
+      mutants, only 1 distinct" and "the sweep is vacuous" while the accept
+      classification happily reports 118 accepts and no objection.
+      It found a defect on the first run. DW_UT unit types 0, 16 and 255 were
+      accepted in silence where readelf warns "CU at offset 0 contains corrupt
+      or unsupported unit type: 16" and carries on dumping the unit; we warn
+      and carry on too now, rather than refusing a unit the oracle reads.
+      Reverting gives "6 of the 50 accepted mutants dropped something readelf
+      objects to". The same mutants found the one code in the program named
+      without its value: ut_name returned a bare DW_UT_unknown where lookup
+      writes DW_FORM_unknown_0x2e. 222 -> 225 core checks, 40 diagnostics with
+      38 reached.
+      remains: the DIE stream rather than the headers. An abbrev code inside
+      the tree, a form's own length, and the LEB128 operands of the line
+      program are all still reached only by byte corruption, and mutating them
+      needs the generator to parse the abbrev tables rather than read a fixed
+      header layout.

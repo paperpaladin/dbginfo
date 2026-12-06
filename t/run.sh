@@ -52,7 +52,7 @@ host_now=0        # set while a host-dependent input is being checked
 # mute tool, plus the host and agreement totals, plus this check itself. If a host input's passes ever leak
 # into the core counter, or a check is added to a core fixture without the
 # arithmetic being redone, this goes red.
-core_expected=222
+core_expected=225
 ok()   { if [ "$host_now" -eq 1 ]; then hpass=$((hpass+1)); else pass=$((pass+1)); fi
          printf 'ok   %s\n' "$*"; }
 bad()  { fail=$((fail+1))
@@ -1692,6 +1692,188 @@ elif [ "$sobj" -eq 0 ]; then
 else
 	ok "shrink accepts classified ($sacc accepted, readelf objects to \
 $sobj of them, each named in our output)"
+fi
+
+# ------------------------------- structure-aware mutation of the unit headers
+# The three sweeps above are byte-level: truncate the file, or write 0xff over
+# three bytes at a time. That cannot produce the values a producer bug or a
+# hostile file would actually carry, because 0xff runs give 0xffffffff or a
+# number with a zero byte in it: "the declared length plus one", "version 1",
+# "address_size 16" and "opcode_base 13" are all out of their reach. This sweep
+# reads the unit headers and replaces one named field at a time with a value
+# from a table.
+#
+# It is the first half of the structure-aware fuzzer Milestone 3 asks for, and
+# it takes no seed. A seeded sample has to prove the seed is not ignored, which
+# derx found its own determinism check failing to do; an enumeration of a table
+# has nothing to ignore, and the count of mutants is a fact the shell can check
+# against the files on disk.
+cat > "$work/fuzz.py" <<'FZPY'
+import struct, sys
+
+victim, outdir = sys.argv[1], sys.argv[2]
+d = bytearray(open(victim, 'rb').read())
+shoff, = struct.unpack_from('<Q', d, 0x28)
+shent, shnum, shstrndx = struct.unpack_from('<HHH', d, 0x3a)
+stroff, = struct.unpack_from('<Q', d, shoff + shstrndx * shent + 0x18)
+
+
+def sname(i):
+    o, = struct.unpack_from('<I', d, shoff + i * shent)
+    return d[stroff + o:d.index(b'\0', stroff + o)].decode()
+
+
+sec = {}
+for i in range(shnum):
+    o, sz = struct.unpack_from('<QQ', d, shoff + i * shent + 0x18)
+    sec[sname(i)] = (o, sz)
+n = 0
+
+
+def emit(tag, off, width, value):
+    """One mutant: `width` bytes at file offset `off` set to `value`."""
+    global n
+    b = bytearray(d)
+    struct.pack_into({1: '<B', 2: '<H', 4: '<I'}[width], b, off,
+                     value & (2 ** (8 * width) - 1))
+    if bytes(b) == bytes(d):
+        return          # the field already holds that value: not a mutant
+    open('%s/%s-%03d.bin' % (outdir, tag, n), 'wb').write(bytes(b))
+    n += 1
+
+
+def units(name, least):
+    """(file offset, declared length) for every unit in a section."""
+    o, sz = sec.get(name, (0, 0))
+    pos = 0
+    while pos + least <= sz:
+        ulen, = struct.unpack_from('<I', d, o + pos)
+        if ulen == 0 or ulen >= 0xfffffff0:
+            break
+        yield o + pos, ulen
+        pos += 4 + ulen
+
+
+LEN = [0, 1, 7, 0x7ffffff0]
+VER = [0, 1, 6, 0xffff]
+SMALL = [0, 1, 16, 0xff]
+abbrev_size = sec.get('.debug_abbrev', (0, 0))[1]
+
+for uoff, ulen in units('.debug_info', 11):
+    for v in LEN + [ulen + 1, ulen - 1, sec['.debug_info'][1]]:
+        emit('info-len', uoff, 4, v)
+    ver, = struct.unpack_from('<H', d, uoff + 4)
+    for v in VER:
+        emit('info-ver', uoff + 4, 2, v)
+    if ver >= 5:
+        # DWARF5 put unit_type and address_size before the abbrev offset.
+        for v in SMALL + [2, 4, 6]:
+            emit('info-ut', uoff + 6, 1, v)
+        for v in SMALL:
+            emit('info-addrsz', uoff + 7, 1, v)
+        abb, dieoff = uoff + 8, uoff + 12
+    else:
+        for v in SMALL:
+            emit('info-addrsz', uoff + 10, 1, v)
+        abb, dieoff = uoff + 6, uoff + 10
+    for v in [0xffffffff, abbrev_size, 1]:
+        emit('info-abbrevoff', abb, 4, v)
+    for v in [0, 0xff, 2]:
+        emit('info-code', dieoff, 1, v)     # the root DIE's abbrev code
+
+for uoff, ulen in units('.debug_line', 15):
+    for v in LEN + [ulen + 1, ulen - 1, sec['.debug_line'][1]]:
+        emit('line-len', uoff, 4, v)
+    ver, = struct.unpack_from('<H', d, uoff + 4)
+    for v in VER:
+        emit('line-ver', uoff + 4, 2, v)
+    # DWARF5 inserts address_size and segment_selector_size before
+    # header_length; the fields after it are in the same order either way.
+    hl = uoff + (8 if ver >= 5 else 6)
+    if ver >= 5:
+        for v in SMALL:
+            emit('line-addrsz', uoff + 6, 1, v)
+    for v in [0, 1, 0xffffffff, ulen]:
+        emit('line-hlen', hl, 4, v)
+    for v in SMALL:
+        emit('line-mininst', hl + 4, 1, v)
+    base = hl + 4 + (1 if ver >= 4 else 0) + 1      # max_ops, default_is_stmt
+    for v in SMALL:
+        emit('line-linerange', base + 1, 1, v)
+    for v in SMALL + [13, 2]:
+        emit('line-opcodebase', base + 2, 1, v)
+
+print(n)
+FZPY
+fzvictim="$work/tiny"
+mkdir -p "$work/fz"
+fzwant=$(python3 "$work/fuzz.py" "$fzvictim" "$work/fz")
+fzrun=0
+fzrej=0
+fzcrash=0
+fzacc=0
+fzobj=0
+fzsilent=0
+for f in "$work/fz"/*.bin; do
+	for flag in --info --all; do
+		fzrun=$((fzrun+1))
+		timeout 10 "$DD" $flag "$f" >"$work/fz.out" 2>"$work/fz.err"
+		rc=$?
+		cat "$work/fz.err" >> "$diag"
+		cat "$work/fz.err" >> "$work/fz.out"
+		if [ "$rc" -eq 1 ]; then
+			fzrej=$((fzrej+1))
+		elif [ "$rc" -gt 1 ]; then
+			fzcrash=$((fzcrash+1))
+			[ "$fzcrash" -le 5 ] && \
+			  echo "       $(basename "$f") $flag -> exit $rc"
+		else
+			fzacc=$((fzacc+1))
+			classify_accept "$f" "$work/fz.out" "$flag"
+			fzobj=$((fzobj+ca_obj))
+			fzsilent=$((fzsilent+ca_silent))
+			[ "$ca_silent" -eq 1 ] && [ "$fzsilent" -le 5 ] && \
+			  printf '       %s %s: exit 0 and nothing named; readelf says %s\n' \
+				"$(basename "$f")" "$flag" "$ca_reason"
+		fi
+	done
+done
+# A generator that wrote the victim unchanged, or the same mutant twice, would
+# make this sweep agree with a clean file and call it a pass. Both are checked
+# here rather than trusted: every mutant differs from the victim, no two are
+# equal, and there are as many files as the generator says it wrote.
+fznfile=$(ls "$work/fz" | wc -l)
+fzdistinct=$(md5sum "$work/fz"/*.bin | awk '{print $1}' | sort -u | wc -l)
+fzvsum=$(md5sum < "$fzvictim" | awk '{print $1}')
+fzsame=$(md5sum "$work/fz"/*.bin | awk '{print $1}' | grep -c "$fzvsum")
+if [ "$fznfile" -ne "$fzwant" ]; then
+	bad "unit-header sweep: $fznfile mutants on disk, generator wrote" \
+	    "$fzwant"
+elif [ "$fzdistinct" -ne "$fznfile" ]; then
+	bad "unit-header sweep: $fznfile mutants, only $fzdistinct distinct," \
+	    "so the same header value is being tested twice"
+elif [ "$fzsame" -ne 0 ]; then
+	bad "unit-header sweep: $fzsame mutants are byte-identical to the" \
+	    "victim, so the sweep is partly running against a clean file"
+else
+	ok "unit-header sweep mutants ($fznfile, all distinct and none equal \
+to the file they come from)"
+fi
+if [ "$fzcrash" -ne 0 ]; then
+	bad "unit-header sweep: $fzcrash of $fzrun runs crashed or hung"
+elif [ "$fzrej" -eq 0 ]; then
+	bad "unit-header sweep: no mutant was rejected; the sweep is vacuous"
+else
+	ok "unit-header sweep ($fzrun runs over $fznfile mutated header \
+fields, $fzrej rejected, 0 crashed or hung)"
+fi
+if [ "$fzsilent" -ne 0 ]; then
+	bad "unit-header accepts: $fzsilent of the $fzacc accepted mutants" \
+	    "dropped something readelf objects to, with nothing in our" \
+	    "output naming it"
+else
+	ok "unit-header accepts classified ($fzacc accepted, readelf objects \
+to $fzobj of them, each named in our output)"
 fi
 
 # Garbage that is not an ELF file at all, plus an ELF with no debug info.

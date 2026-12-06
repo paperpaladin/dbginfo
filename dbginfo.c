@@ -1322,7 +1322,12 @@ static void print_val(const Val *v, uint64_t at)
 /* .debug_info                                                        */
 /* ------------------------------------------------------------------ */
 
-static const char *ut_name(uint64_t ut)
+/* The value is part of the name, as it is for every other code this program
+ * cannot name: lookup() writes DW_FORM_unknown_0x2e and the line program
+ * writes "unknown extended opcode 7". This was the one place that dropped it,
+ * so unit types 0, 16 and 255 all printed as DW_UT_unknown and the output said
+ * which construct it could not decode without saying which one it was. */
+static const char *ut_name(uint64_t ut, char *buf, size_t n)
 {
 	switch (ut) {
 	case 1: return "DW_UT_compile";
@@ -1331,8 +1336,9 @@ static const char *ut_name(uint64_t ut)
 	case 4: return "DW_UT_skeleton";
 	case 5: return "DW_UT_split_compile";
 	case 6: return "DW_UT_split_type";
-	default: return "DW_UT_unknown";
 	}
+	snprintf(buf, n, "DW_UT_unknown_0x%" PRIx64, ut);
+	return buf;
 }
 
 /* Returns 0 on a parse error (message already printed). */
@@ -1384,6 +1390,16 @@ static int dump_cu(Elf *e, Rd *r, uint64_t cu_off)
 	if (cu.version >= 5) {
 		/* DWARF5 reordered the header and added unit_type. */
 		ut = rd_u8(r);
+		/* readelf warns "CU at offset 0 contains corrupt or
+		 * unsupported unit type: 16" and carries on dumping the unit,
+		 * so we warn and carry on too rather than refusing a unit the
+		 * oracle reads. Found by mutating the header field by field:
+		 * the byte sweeps cannot write 16 or 0 over this byte, and we
+		 * accepted all three of 0, 16 and 255 in silence. */
+		if (ut < 1 || ut > 6)
+			fprintf(stderr, "dbginfo: CU @0x%" PRIx64
+			        ": unsupported unit type 0x%" PRIx64 "\n",
+			        cu_off, ut);
 		cu.addr_size = rd_u8(r);
 		abbrev_off = rd_fixed(r, cu.off_size);
 		if (ut == 2 || ut == 6) {	/* type units carry a signature */
@@ -1410,10 +1426,11 @@ static int dump_cu(Elf *e, Rd *r, uint64_t cu_off)
 		return 0;
 	}
 
+	char utb[32];
 	printf("CU @0x%" PRIx64 " len=0x%" PRIx64 " version=%" PRIu64
 	       " unit_type=%s abbrev_off=0x%" PRIx64 " addr_size=%u"
 	       " dwarf%u\n", cu_off, len, cu.version,
-	       cu.version >= 5 ? ut_name(ut) : "DW_UT_compile",
+	       cu.version >= 5 ? ut_name(ut, utb, sizeof utb) : "DW_UT_compile",
 	       abbrev_off, cu.addr_size, cu.off_size == 8 ? 64 : 32);
 
 	AbbrevTab tab = { 0 };
