@@ -271,6 +271,9 @@ ok   exhaustive corruption sweep (780 runs, one per byte of the 390 bytes of .de
 ok   exhaustive corruption accepts classified (584 accepted, readelf objects to 48 of them, each named in our output)
 ok   section-shrink sweep (422 runs over 5 sections, 206 rejected, 0 crashed or hung)
 ok   shrink accepts classified (216 accepted, readelf objects to 143 of them, each named in our output)
+ok   unit-header sweep mutants (59, all distinct and none equal to the file they come from)
+ok   unit-header sweep (118 runs over 59 mutated header fields, 68 rejected, 0 crashed or hung)
+ok   unit-header accepts classified (50 accepted, readelf objects to 6 of them, each named in our output)
 ok   non-ELF and missing-debug-info inputs all refuse, exit 1 (6 inputs)
 ok   usage: an unknown option exits 2 and names the option
 ok   usage: two FILE arguments exit 2 and say so
@@ -299,21 +302,21 @@ ok   harness_report_fires (11 FAIL, exit 1, at least 11, 11 named)
 ok   harness_exit_checks_fire (16 FAIL, exit 1, at least 16, 16 named)
 ok   harness_oracle_fires (1 FAIL, exit 1, at least 1, 1 named)
 ok   directory argument errors cleanly
-ok   diagnostics reached (37 of 39 error paths in dbginfo.c; the 2 unreached are written down with a reason each)
-ok   self_run_goes_red (against a mute tool: 125 passed, 140 failed, exit 1)
+ok   diagnostics reached (38 of 40 error paths in dbginfo.c; the 2 unreached are written down with a reason each)
+ok   self_run_goes_red (against a mute tool: 126 passed, 142 failed, exit 1)
 ok   host total (4 host inputs, 116 checks)
 ok   agreement count (67 core, 44 host)
 ok   required constructs (34 of 34 reached by the fixtures built here)
-ok   core total (222 checks from inputs built here)
+ok   core total (225 checks from inputs built here)
 
 plus 116 passed from inputs this machine happens to have: d64 cpp5 c5 wild
 of which 67 and 44 compare a fact against readelf; the rest read one
 tool alone, sweep for crashes, or check this file
-222 passed, 0 failed
+225 passed, 0 failed
 ```
 
-Two numbers, and which one is which matters more than either. 338 checks ran.
-222 of them come from inputs this file builds from source, and that is the
+Two numbers, and which one is which matters more than either. 341 checks ran.
+225 of them come from inputs this file builds from source, and that is the
 headline, because it is the figure a fresh clone reproduces on any machine
 with gcc. The other 116 come from four inputs that are host state: `-gdwarf64`
 needs gcc 11, `cpp5` needs g++, `c5` needs clang, and `wild` is whatever
@@ -329,11 +332,11 @@ arriving with the host, which is what `classv` and `zstdf` were each found
 doing.
 
 Re-measured on a fresh clone with the four conditions forced false, after the
-figures moved: `222 passed, 0 failed`, the same headline as here, with
+figures moved: `225 passed, 0 failed`, the same headline as here, with
 `host total (0 host inputs, 0 checks)`, a `plus` line reading 0, and four
 `SKIP` lines naming 64-bit DWARF, templates and `DW_AT_specification`,
 `DW_FORM_strx`/`addrx` with the `str_offsets_base` prescan, and the
-third-party producer. A clone with all four present prints the 222 and 116 in
+third-party producer. A clone with all four present prints the 225 and 116 in
 the transcript above. `core total` gates the two counters against each other against a
 literal written beside them in `t/run.sh`: deleting the line that routes a
 host input's passes into the host counter gives `FAIL core total: counted 238,
@@ -350,17 +353,17 @@ now gives `FAIL host total: 4 host inputs accounted for 4 checks, expected
 88`, measured when the host contributed 88. On a clone with no g++, no clang, no gcc 11 and no third-party binary it
 expects 0 of them and says so.
 
-A third number says what the headline is not. Of the 222 core checks, 67 put
+A third number says what the headline is not. Of the 225 core checks, 67 put
 a fact dbginfo printed beside the same fact from readelf: eleven comparisons on
 each of the six fixtures built here, plus the one `abbrevsyn` can make. The
-other 155 read readelf alone (the eleven floors, `oracle_clean`, the
+other 158 read readelf alone (the eleven floors, `oracle_clean`, the
 required-construct list and the two oracle preconditions), or dbginfo
 alone (its four exit statuses and the three sweeps), or both without comparing
 a fact (the shrink-accept classification, which asks readelf whether it
 objects to the same mutant, and the nested-base pair), or neither
 (`check_count`, the two totals, this file running itself against a mute
 tool, and the diagnostic-reachability check). Every one of them can fail and several have, but none of them is an
-agreement with readelf, and `222 passed` should not be read as 222 of those.
+agreement with readelf, and `225 passed` should not be read as 225 of those.
 `sqlr` is where this question comes from: 52 of its 194 "agreements with
 SQLite" turned out never to invoke the program under test at all.
 
@@ -724,7 +727,7 @@ conversion, the two sanitizer probes excluded because they are not error
 paths. Two call sites with identical text count once, which is why the five
 `out of memory` deaths are one entry.
 
-37 of 39 are reached. The 2 that are not are written down in `t/run.sh` with
+38 of 40 are reached. The 2 that are not are written down in `t/run.sh` with
 a reason each, rather than allowed as a fraction, so an error path added
 without an input that reaches it turns the suite red, and a path that starts
 being reached turns it red too, as a list that has gone stale. Measured both
@@ -833,7 +836,42 @@ from `dbginfo.c`. The key it looked them up by still held the invisible
 separator standing in for a `PRI*` macro, so no entry could match the text a
 human had typed.
 
-The block above shows 114 of the 338 `ok` lines the suite prints, and only its
+### Mutating a field instead of a byte
+
+The three sweeps above are byte-level. Truncation cuts the file off, and the
+other two write 0xff over three bytes at a time, which can only ever produce
+0xffffffff or a number with a zero byte in it. So the values a producer bug or
+a hostile file would actually carry were out of reach: the declared length plus
+one, version 1, `address_size` 16, `opcode_base` 13. A fourth sweep reads the
+unit headers of `.debug_info` and `.debug_line` and replaces one named field at
+a time with a value off a table, 59 mutants over `tiny`, 118 runs.
+
+It takes no seed. A seeded sample has to prove the seed is not being ignored,
+which is the check `derx` found passing while `--seed` was unwired, and an
+enumeration of a table has nothing to ignore. What it has instead is a claim
+about its own mutants: all 59 differ from the file they come from and no two
+are equal. A generator writing the victim unchanged would otherwise make the
+sweep agree with a clean file and call that a pass, and that is what happens
+when one byte of the generator is changed: `59 mutants, only 1 distinct` and
+`no mutant was rejected; the sweep is vacuous`, while the accept classification
+goes on reporting 118 accepts and no objection.
+
+It found a defect on its first run. `DW_UT` unit types 0, 16 and 255 were all
+accepted in silence, where readelf warns `CU at offset 0 contains corrupt or
+unsupported unit type: 16` and carries on dumping the unit. We warn and carry
+on too now, rather than refusing a unit the oracle reads. The same mutants also
+found the one place in the program that named a code it could not decode
+without saying which code it was: `ut_name` returned a bare `DW_UT_unknown`
+where `lookup` writes `DW_FORM_unknown_0x2e` and the line program writes
+`unknown extended opcode 7`. It is `DW_UT_unknown_0x10` now.
+
+What it does not reach is the DIE stream. An abbrev code inside the tree, a
+form's own length and the LEB128 operands of the line program are still
+corrupted only byte-wise, and mutating those needs the generator to parse the
+abbrev tables rather than read a fixed header layout. The plan item stays open
+for that half.
+
+The block above shows 117 of the 341 `ok` lines the suite prints, and only its
 total line and the lines it does show are current. The 20 missing from it
 first were the `subprogram_pcs` and `subprogram_pcs_nonempty` pairs, one of
 each per fixture; the 33 after that were the `abbrev_exit`, `abbrev` and
@@ -845,11 +883,11 @@ per fixture. Said here instead of quietly regenerated, because the gap is the
 useful fact: a transcript is evidence only for as long as someone re-pastes
 it, and ten fixtures times twenty-nine checks, plus five for `abbrevsyn`, plus
 four for the two nested-base fixtures, plus two for `refsyn`, plus two for `shdrbomb`, plus twelve for the
-patched ELF files, plus four usage checks, plus nine robustness checks, plus the required-construct list, plus four harness
+patched ELF files, plus four usage checks, plus twelve robustness checks, plus the required-construct list, plus four harness
 self-checks, plus the self-run against a mute tool, plus the two totals and
 the agreement count, is the arithmetic a reader should be able to do.
 
-`make test-asan` reruns all 338 under `-fsanitize=address,undefined` (also
+`make test-asan` reruns all 341 under `-fsanitize=address,undefined` (also
 clean), with `-DDBGINFO_SECTION_COPY` so that every section boundary in that
 run is an allocation boundary. `ASAN_OPTIONS=exitcode=42` is load-bearing there: ASan's default exit
 status on a report is 1, also our own "malformed input" status, so
@@ -870,7 +908,7 @@ the probe's own `printf` - and exit 0. With one `realloc` down to `len` after
 the read loop the same read is a `heap-buffer-overflow`, `READ of size 1`,
 `0 bytes after 16928-byte region`, exit 42.
 
-`make overread` is that probe as a gate, counted separately from the 338
+`make overread` is that probe as a gate, counted separately from the 341
 because it is a claim about the sanitizer rather than about DWARF. It is run
 by `make test`. Deleting the `realloc` turns it red and leaves the oracle
 suite reporting its full total, which is the point: nothing else in
@@ -889,7 +927,7 @@ every section length comes out of the file.
 exactly its own size after the section names are resolved, and the same plant
 is then `heap-buffer-overflow`, `READ of size 1`, `0 bytes after 35611-byte
 region`. Output is byte-identical both ways. `dbginfo-asan` is built with the
-flag, so `make test-asan` runs all 338 checks with section boundaries the
+flag, so `make test-asan` runs all 341 checks with section boundaries the
 sanitizer can see, and `make secread` is the gate, run by `make test`: it
 compiles the plant with the copy and fails unless the report arrives. Without
 the copy that gate cannot pass, which is the measurement rather than a
