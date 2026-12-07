@@ -650,8 +650,18 @@ constant, that the table has to fit in the file, and says `Reading 4194240
 bytes extends past end of file for section headers`. With the same bound here
 that file is refused at 1.3 MB of resident memory. The check is on the refusal
 MESSAGE rather than the exit status, since the old code also exited 1, one
-allocation later: reverting it gives `FAIL shdrbomb refused: refused for
-another reason, so the size bound did not run: truncated section header 1`.
+allocation later.
+
+That last sentence used to quote the measurement `FAIL shdrbomb refused:
+refused for another reason, so the size bound did not run: truncated section
+header 1`, and it no longer reproduces: the per-header truncation refusal it
+names has since been deleted, the fit bound making it unreachable. Re-measured
+rather than left as a quotation, reverting the bound to `shnum > 1<<20` now
+gives `FAIL shdrbomb refused: exit 0 on a 128-byte file declaring 1048576
+section headers`. The failure is worse than it was, an accepted file instead of
+a refusal for the wrong reason, and that is the honest reading of deleting a
+backstop: the fit bound is the only thing standing there now, and this check is
+what holds it.
 
 The other two are the DWARF 5 line header's directory and file entry counts,
 compared against `unit_end`, an absolute offset into `.debug_line`. Each entry

@@ -835,6 +835,19 @@ Ranked, strongest first:
       the path that used to consult it, which is what it already did. No
       behaviour change and no new checks, 222.
 
+- [x] Re-measure the shdrbomb quotation the deletions made stale
+      why: the README quoted "refused for another reason ... truncated section
+      header 1" as what reverting the section-header fit bound gives, and the
+      refusal it names was deleted as unreachable earlier in this session. A
+      quoted measurement that no longer reproduces is the shape cmark's README
+      had for months.
+      done: re-run rather than reworded. Reverting the bound to shnum > 1<<20
+      now gives "FAIL shdrbomb refused: exit 0 on a 128-byte file declaring
+      1048576 section headers", so the failure mode under a reverted bound is
+      an accepted file rather than a refusal for the wrong reason. Written
+      down as the worse outcome it is, with the note that the fit bound is now
+      the only check standing there. No change to the 225.
+
 ### Milestone 2 - constructs we currently decline
 
 - [ ] Disassemble DWARF expressions in `DW_AT_location` / `DW_AT_frame_base`
