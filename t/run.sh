@@ -2378,8 +2378,10 @@ EXPECTED_UNREACHED = {
     # be a fixture about malloc rather than about DWARF.
     "dbginfo: out of memory": "no input exhausts malloc",
     "dbginfo: %s: file too large": "needs a file above half of size_t",
-    # Hand-built malformed ELF headers would reach these; no fixture does.
-    # Reachable in principle by corruption, not reached by these sweeps.
+    # Everything else this list used to hold has an input now: eight patched
+    # ELF headers, two reserved unit lengths, a LEB128 continuation byte at the
+    # end of .debug_info, three usage errors, and five refusals that were
+    # deleted because no input could reach them.
 }
 
 # Diagnostics are die() and fprintf(stderr, ...). Adjacent string literals are
