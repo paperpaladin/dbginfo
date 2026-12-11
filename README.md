@@ -323,13 +323,17 @@ ok   zbad ztrunc (exit 1, truncated compression header; readelf reads no compila
 ok   zbad zsize (exit 1, implausible decompressed size 0; readelf reads no compilation unit either)
 ok   zbad zjunk (exit 1, zlib refused the stream; readelf reads no compilation unit either)
 ok   zbad zbig (exit 1, zlib refused the stream; readelf reads no compilation unit either)
+ok   DIE-stream sweep mutants (31, all distinct and none equal to the file they come from)
+ok   DIE-stream sweep (62 runs over 31 mutated abbrev codes and attribute bytes, 28 rejected, 0 crashed or hung)
+ok   DIE-stream accepts classified (34 accepted, readelf objects to 8 of them, each named in our output)
+ok   DIE-stream halves (13 abbrev-code and 18 attribute-byte mutants, floors 10 and 10)
 ok   harness_floors_fire (15 FAIL, exit 1, at least 10, 10 named)
 ok   harness_report_fires (12 FAIL, exit 1, at least 12, 12 named)
 ok   harness_exit_checks_fire (18 FAIL, exit 1, at least 17, 18 named)
 ok   harness_oracle_fires (1 FAIL, exit 1, at least 1, 1 named)
 ok   directory argument errors cleanly
 ok   diagnostics reached (40 of 42 error paths in dbginfo.c; the 2 unreached are written down with a reason each)
-ok   self_run_goes_red (against a mute tool: 140 passed, 165 failed, exit 1)
+ok   self_run_goes_red (against a mute tool: 142 passed, 167 failed, exit 1)
 ok   host total (4 host inputs, 120 checks)
 ok   agreement count (83 core, 48 host)
 ok   required constructs (35 of 35 reached by the fixtures built here)
@@ -337,16 +341,16 @@ ok   ranges floor (12 address ranges over the fixtures built here)
 ok   rngsyn oracle (readelf resolves the pair against the root's DW_AT_low_pc: 0x1122334455667798-0x11223344556677a8 )
 ok   rngsyn (18 facts agree with readelf, exit 0)
 ok   rngsyn base (offset pair resolved against the root's low_pc, same two addresses as readelf)
-ok   core total (260 checks from inputs built here)
+ok   core total (264 checks from inputs built here)
 
 plus 120 passed from inputs this machine happens to have: d64 cpp5 c5 wild
 of which 83 and 48 compare a fact against readelf; the rest read one
 tool alone, sweep for crashes, or check this file
-260 passed, 0 failed
+264 passed, 0 failed
 ```
 
-Two numbers, and which one is which matters more than either. 380 checks ran.
-260 of them come from inputs this file builds from source, and that is the
+Two numbers, and which one is which matters more than either. 384 checks ran.
+264 of them come from inputs this file builds from source, and that is the
 headline, because it is the figure a fresh clone reproduces on any machine
 with gcc. The other 120 come from four inputs that are host state: `-gdwarf64`
 needs gcc 11, `cpp5` needs g++, `c5` needs clang, and `wild` is whatever
@@ -362,11 +366,11 @@ arriving with the host, which is what `classv` and `zstdf` were each found
 doing.
 
 Re-measured on a fresh clone with the four conditions forced false, after the
-figures moved: `260 passed, 0 failed`, the same headline as here, with
+figures moved: `264 passed, 0 failed`, the same headline as here, with
 `host total (0 host inputs, 0 checks)`, a `plus` line reading 0, and four
 `SKIP` lines naming 64-bit DWARF, templates and `DW_AT_specification`,
 `DW_FORM_strx`/`addrx` with the `str_offsets_base` prescan, and the
-third-party producer. A clone with all four present prints the 260 and 120 in
+third-party producer. A clone with all four present prints the 264 and 120 in
 the transcript above. `core total` gates the two counters against each other against a
 literal written beside them in `t/run.sh`: deleting the line that routes a
 host input's passes into the host counter gives `FAIL core total: counted 238,
@@ -383,18 +387,18 @@ now gives `FAIL host total: 4 host inputs accounted for 4 checks, expected
 88`, measured when the host contributed 88. On a clone with no g++, no clang, no gcc 11 and no third-party binary it
 expects 0 of them and says so.
 
-A third number says what the headline is not. Of the 260 core checks, 83 put
+A third number says what the headline is not. Of the 264 core checks, 83 put
 a fact dbginfo printed beside the same fact from readelf: eleven comparisons on
 each of the six fixtures built here, plus the one `abbrevsyn` can make and the
 six the class-and-byte-order fixtures make. The
-other 177 read readelf alone (the eleven floors, `oracle_clean`, the
+other 181 read readelf alone (the eleven floors, `oracle_clean`, the
 required-construct list and the two oracle preconditions), or dbginfo
 alone (its four exit statuses and the three sweeps), or both without comparing
 a fact (the shrink-accept classification, which asks readelf whether it
 objects to the same mutant, and the nested-base pair), or neither
 (`check_count`, the two totals, this file running itself against a mute
 tool, and the diagnostic-reachability check). Every one of them can fail and several have, but none of them is an
-agreement with readelf, and `260 passed` should not be read as 260 of those.
+agreement with readelf, and `264 passed` should not be read as 264 of those.
 `sqlr` is where this question comes from: 52 of its 194 "agreements with
 SQLite" turned out never to invoke the program under test at all.
 
@@ -1243,6 +1247,50 @@ Three checks, because readelf resolving the pair as expected is a separate
 claim from the two tools agreeing: the oracle check names the two addresses it
 requires, so a fixture that stopped reaching the rule fails there rather than
 letting the comparison agree about an unresolved offset.
+
+### The DIE stream, mutated at offsets readelf supplies
+
+The unit-header sweep knows where the header fields are because their offsets
+are fixed. The DIE stream has no such layout: each DIE's length depends on the
+abbreviation it names, so finding the DIEs means decoding the stream, and
+dbginfo prints every DIE offset already. That is exactly why they are not used.
+A sweep whose targets are read off the subject tests the places the subject
+already agrees about.
+
+readelf names every DIE as `<depth><offset>: Abbrev Number: N` and every
+attribute as `<offset>   DW_AT_x`, both section-relative, so the oracle
+supplies the whole layout. The sweep writes five values over each DIE's
+abbreviation code (0 ends a child list where a DIE was expected, 1 and 2 name
+a different abbreviation so the tag and the attribute list change under a
+stream laid out for another, 0x7f is undeclared, and 0xff is a continuation
+byte that runs the code into the DIE's own first attribute) and 0xff over the
+first byte of each attribute's value. 31 mutants over `tiny`, 62 runs,
+classified through the same `classify_accept` as the other four sweeps.
+
+Three findings, all from the sweep's own guards rather than from the program.
+
+`DW_FORM_flag_present` occupies no bytes, so readelf prints one offset for the
+flag and for whatever follows it: `<2f> DW_AT_external` and `<2f> DW_AT_name`
+are two attributes at one offset, and `<4c> DW_AT_call_all_calls` shares its
+offset with the DIE that starts at 0x4c. The first run wrote the same mutant
+three times and the distinctness check said so: 34 mutants, 31 distinct. Both
+lists are sets now and the attribute offsets have the DIE offsets removed from
+them.
+
+A total is not a gate. Deleting the abbrev-code half of the generator took the
+sweep from 31 mutants and 28 rejections to 18 and 2, and the suite stayed at
+`263 passed, 0 failed`: nothing compared either number to anything. That is
+the arithmetic behind `vtparse`'s 15 absent assertions making a count fall by
+14. The two halves are counted separately now, each against a floor of 10 with
+its measured value printed beside it, and the floors are deliberately low
+because the exact counts follow gcc's layout of `tiny.c` while a half going
+missing takes its count to zero.
+
+And a failed generator read as a sweep of nothing. With its DIE regex broken
+it printed no count at all, the mutant-count check compared 0 against an empty
+string and reported `ok`, and the shell glob iterated once over a filename
+that does not exist. The generator's status is read now and the glob is
+guarded.
 
 ## Status
 

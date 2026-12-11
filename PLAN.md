@@ -1044,7 +1044,7 @@ Ranked, strongest first:
       recognised, because sections are found by name and that name is wrong.
       240 -> 250 core checks, 73 -> 75 comparisons, 39 -> 42 diagnostics with
       40 reached.
-- [ ] A seeded structure-aware fuzzer over `.debug_info` and `.debug_line`
+- [x] A structure-aware fuzzer over `.debug_info` and `.debug_line`
       why: truncation and strided corruption are blunt; a fuzzer that mutates
       length fields and abbrev codes specifically would find the loop or
       over-read the sweeps have not.
@@ -1061,6 +1061,35 @@ Ranked, strongest first:
       by making the generator write the victim unchanged, which gives "59
       mutants, only 1 distinct" and "the sweep is vacuous" while the accept
       classification happily reports 118 accepts and no objection.
+      then: the DIE stream, in a second commit. Its offsets come from readelf,
+      never from us: dbginfo prints every DIE offset too, and a sweep whose
+      targets are read off the subject tests the places the subject already
+      agrees about. readelf names every DIE as "<depth><offset>: Abbrev
+      Number: N" and every attribute as "<offset>   DW_AT_x", both
+      section-relative, which is the whole layout the sweep needs.
+      Five values over each DIE's abbreviation code and 0xff over the first
+      byte of each attribute value: 31 mutants over tiny, 62 runs, classified
+      through the same classify_accept as the other four sweeps.
+      Three findings and all three from the sweep's own guards.
+      DW_FORM_flag_present occupies no bytes, so readelf prints one offset for
+      the flag and for whatever follows it: "<2f> DW_AT_external" and
+      "<2f> DW_AT_name" are two attributes at one offset, and
+      "<4c> DW_AT_call_all_calls" shares its offset with the DIE at 0x4c. The
+      first run wrote the same mutant three times and the distinctness check
+      said so, 34 mutants and 31 distinct. Both lists are sets now, with the
+      DIE offsets removed from the attribute offsets.
+      A total is not a gate. Deleting the abbrev-code half took the sweep from
+      31 mutants and 28 rejections to 18 and 2 and left the suite at 263
+      passed, 0 failed, which is vtparse's 15 absent assertions making a count
+      fall by 14. The halves are counted separately now, floors of 10 each
+      with the measured value printed beside them; the floors are low because
+      the exact counts follow gcc's layout of tiny.c.
+      And a failed generator read as a sweep of nothing: with its DIE regex
+      broken it printed no count, the mutant-count check compared 0 against an
+      empty string and said ok, and the glob iterated once over a filename
+      that does not exist. The status is read and the glob is guarded.
+      260 -> 264 core checks. No new readelf comparisons: a sweep asks whether
+      a mutant is refused or classified, not whether a fact agrees.
       It found a defect on the first run. DW_UT unit types 0, 16 and 255 were
       accepted in silence where readelf warns "CU at offset 0 contains corrupt
       or unsupported unit type: 16" and carries on dumping the unit; we warn

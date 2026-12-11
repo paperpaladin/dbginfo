@@ -53,7 +53,7 @@ host_now=0        # set while a host-dependent input is being checked
 # mute tool, plus the host and agreement totals, plus this check itself. If a host input's passes ever leak
 # into the core counter, or a check is added to a core fixture without the
 # arithmetic being redone, this goes red.
-core_expected=260
+core_expected=264
 ok()   { if [ "$host_now" -eq 1 ]; then hpass=$((hpass+1)); else pass=$((pass+1)); fi
          printf 'ok   %s\n' "$*"; }
 bad()  { fail=$((fail+1))
@@ -1942,6 +1942,188 @@ if [ "$fzsilent" -ne 0 ]; then
 else
 	ok "unit-header accepts classified ($fzacc accepted, readelf objects \
 to $fzobj of them, each named in our output)"
+fi
+
+# ----------------------------- structure-aware mutation of the DIE stream
+# The other half of Milestone 3's fuzzer. The unit-header sweep above knows
+# where the header fields are because their offsets are fixed; the DIE stream
+# has no such layout, since each DIE's length depends on the abbreviation it
+# names, so finding the DIEs means decoding the stream.
+#
+# The offsets come from READELF, not from us. dbginfo prints them too and that
+# is exactly why they cannot be used: a sweep whose targets are read off the
+# subject tests the places the subject already agrees about. readelf names
+# every DIE as "<depth><offset>: Abbrev Number: N" and every attribute as
+# "<offset>   DW_AT_x", both section-relative, which is the whole layout this
+# sweep needs and none of it ours.
+#
+# Enumerated, not seeded, for the same reason as the header sweep: a seeded
+# sample has to prove the seed is not ignored.
+cat > "$work/diefuzz.py" <<'DFPY'
+import re, struct, sys
+
+victim, dump, outdir = sys.argv[1], sys.argv[2], sys.argv[3]
+d = bytearray(open(victim, 'rb').read())
+shoff, = struct.unpack_from('<Q', d, 0x28)
+shent, shnum, shstrndx = struct.unpack_from('<HHH', d, 0x3a)
+stroff, = struct.unpack_from('<Q', d, shoff + shstrndx * shent + 0x18)
+info = None
+for i in range(shnum):
+    o, = struct.unpack_from('<I', d, shoff + i * shent)
+    if d[stroff + o:d.index(b'\0', stroff + o)] == b'.debug_info':
+        info, = struct.unpack_from('<Q', d, shoff + i * shent + 0x18)
+assert info is not None, 'no .debug_info'
+
+# Both lists are sets, and the attribute offsets have the DIE offsets removed
+# from them. DW_FORM_flag_present occupies no bytes, so readelf prints the same
+# offset for the flag and for whatever follows it: in `tiny` that is
+# "<2f> DW_AT_external" and "<2f> DW_AT_name" for two attributes, and
+# "<4c> DW_AT_call_all_calls" sharing an offset with the DIE that starts at
+# 0x4c. Without the dedup the sweep wrote the same mutant three times, which
+# the distinctness check below reported the moment this went in: 34 mutants,
+# 31 distinct.
+dies, attrs = set(), set()
+for ln in open(dump):
+    m = re.match(r'\s*<\d+><([0-9a-f]+)>:\s*Abbrev Number:\s*(\d+)', ln)
+    if m:
+        if int(m.group(2)) != 0:
+            dies.add(int(m.group(1), 16))
+        continue
+    m = re.match(r'\s*<([0-9a-f]+)>\s+DW_AT_\w+\s*:', ln)
+    if m:
+        attrs.add(int(m.group(1), 16))
+attrs -= dies
+dies, attrs = sorted(dies), sorted(attrs)
+assert dies and attrs, 'readelf named no DIEs or no attributes'
+
+n = 0
+
+
+def emit(tag, off, value):
+    global n
+    b = bytearray(d)
+    b[off] = value
+    if bytes(b) == bytes(d):
+        return
+    open('%s/%s-%03d.bin' % (outdir, tag, n), 'wb').write(bytes(b))
+    n += 1
+
+
+# An abbreviation code is a LEB128 and every code in these fixtures is one
+# byte. 0 ends a child list, which is wrong wherever a DIE was expected; 1 and
+# 2 name a different abbreviation, so the tag and the whole attribute list
+# change under a stream that was laid out for another one; 0x7f is a code no
+# table declares; 0xff is a continuation byte, which makes the code run into
+# the bytes of the DIE's own first attribute.
+for off in dies:
+    for v in (0, 1, 2, 0x7f, 0xff):
+        emit('die-code', info + off, v)
+
+# The first byte of each attribute's value. For a strp or sec_offset that is
+# the low byte of an offset, for a data1 the whole value, for an exprloc the
+# block length. One byte, because the width is a property of the form and
+# reading the form off our own output is the thing this sweep avoids.
+for off in attrs:
+    emit('die-attr', info + off, 0xff)
+
+print(n)
+DFPY
+dfvictim="$work/tiny"
+mkdir -p "$work/df"
+readelf --debug-dump=info "$dfvictim" > "$work/df.dump" 2>/dev/null
+# The generator asserts that readelf named some DIEs and some attributes, and
+# a failed generator must not read as a sweep of nothing: with its DIE regex
+# broken it printed no count, the mutant-count check compared 0 against an
+# empty string and said ok, and the glob below iterated once over a filename
+# that does not exist. Both are closed here.
+if ! dfwant=$(python3 "$work/diefuzz.py" "$dfvictim" "$work/df.dump" \
+		"$work/df" 2>"$work/df.gen.err"); then
+	bad "DIE-stream sweep: the generator failed:" \
+	    "$(tail -1 "$work/df.gen.err")"
+	dfwant=-1
+fi
+dfrun=0
+dfrej=0
+dfcrash=0
+dfacc=0
+dfobj=0
+dfsilent=0
+for f in "$work/df"/*.bin; do
+	[ -e "$f" ] || continue		# an unexpanded glob is not a mutant
+	for flag in --info --all; do
+		dfrun=$((dfrun+1))
+		timeout 10 "$DD" $flag "$f" >"$work/df.out" 2>"$work/df.err"
+		rc=$?
+		cat "$work/df.err" >> "$diag"
+		cat "$work/df.err" >> "$work/df.out"
+		if [ "$rc" -eq 1 ]; then
+			dfrej=$((dfrej+1))
+		elif [ "$rc" -gt 1 ]; then
+			dfcrash=$((dfcrash+1))
+			[ "$dfcrash" -le 5 ] && \
+			  echo "       $(basename "$f") $flag -> exit $rc"
+		else
+			dfacc=$((dfacc+1))
+			classify_accept "$f" "$work/df.out" "$flag"
+			dfobj=$((dfobj+ca_obj))
+			dfsilent=$((dfsilent+ca_silent))
+			[ "$ca_silent" -eq 1 ] && [ "$dfsilent" -le 5 ] && \
+			  printf '       %s %s: exit 0 and nothing named; readelf says %s\n' \
+				"$(basename "$f")" "$flag" "$ca_reason"
+		fi
+	done
+done
+dfnfile=$(ls "$work/df" | wc -l)
+dfncode=$(ls "$work/df" | grep -c '^die-code-' || true)
+dfnattr=$(ls "$work/df" | grep -c '^die-attr-' || true)
+dfdistinct=$(md5sum "$work/df"/*.bin | awk '{print $1}' | sort -u | wc -l)
+dfvsum=$(md5sum < "$dfvictim" | awk '{print $1}')
+dfsame=$(md5sum "$work/df"/*.bin | awk '{print $1}' | grep -c "$dfvsum")
+if [ "$dfnfile" -ne "$dfwant" ]; then
+	bad "DIE-stream sweep: $dfnfile mutants on disk, generator wrote" \
+	    "$dfwant"
+elif [ "$dfdistinct" -ne "$dfnfile" ]; then
+	bad "DIE-stream sweep: $dfnfile mutants, only $dfdistinct distinct," \
+	    "so the same byte is being tested twice"
+elif [ "$dfsame" -ne 0 ]; then
+	bad "DIE-stream sweep: $dfsame mutants are byte-identical to the" \
+	    "victim, so the sweep is partly running against a clean file"
+else
+	ok "DIE-stream sweep mutants ($dfnfile, all distinct and none equal \
+to the file they come from)"
+fi
+if [ "$dfcrash" -ne 0 ]; then
+	bad "DIE-stream sweep: $dfcrash of $dfrun runs crashed or hung"
+elif [ "$dfrej" -eq 0 ]; then
+	bad "DIE-stream sweep: no mutant was rejected; the sweep is vacuous"
+else
+	ok "DIE-stream sweep ($dfrun runs over $dfnfile mutated abbrev codes \
+and attribute bytes, $dfrej rejected, 0 crashed or hung)"
+fi
+if [ "$dfsilent" -ne 0 ]; then
+	bad "DIE-stream accepts: $dfsilent of the $dfacc accepted mutants" \
+	    "dropped something readelf objects to, with nothing in our" \
+	    "output naming it"
+else
+	ok "DIE-stream accepts classified ($dfacc accepted, readelf objects \
+to $dfobj of them, each named in our output)"
+fi
+# A total is not a gate. Deleting the abbrev-code half of the generator left
+# this sweep reporting 18 mutants instead of 31 and 2 rejections instead of
+# 28, and the suite stayed at 263 passed, 0 failed: nothing compared either
+# number to anything, which is the arithmetic behind vtparse's 15 absent
+# assertions making a count fall by 14. The two halves are counted separately
+# now, each against a floor, with the measured value printed beside it because
+# a passing run cannot otherwise see a floor at all. The floors are low on
+# purpose: the exact counts follow gcc's layout of tiny.c and a literal would
+# break on another gcc, while a half going missing takes its count to zero.
+if [ "$dfncode" -lt 10 ] || [ "$dfnattr" -lt 10 ]; then
+	bad "DIE-stream halves: $dfncode abbrev-code mutants and $dfnattr" \
+	    "attribute-byte mutants, floors 10 and 10; a half of the" \
+	    "generator has gone missing and the total alone cannot say so"
+else
+	ok "DIE-stream halves ($dfncode abbrev-code and $dfnattr \
+attribute-byte mutants, floors 10 and 10)"
 fi
 
 # Garbage that is not an ELF file at all, plus an ELF with no debug info.
