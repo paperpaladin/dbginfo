@@ -9,7 +9,7 @@ ASAN    = -fsanitize=address,undefined -fno-omit-frame-pointer -O1 -g
 all: dbginfo
 
 dbginfo: dbginfo.c
-	$(CC) $(CFLAGS) -o $@ $<
+	$(CC) $(CFLAGS) -o $@ $< -lz
 
 # The sanitiser build carries -DDBGINFO_SECTION_COPY, so the whole suite runs
 # once with every .debug_* section in its own exactly sized allocation. The
@@ -18,7 +18,7 @@ dbginfo: dbginfo.c
 # sanitizer can see in the other, instead of trading one for the other
 # quietly. Output is byte-identical both ways.
 dbginfo-asan: dbginfo.c
-	$(CC) -std=c11 -Wall -Wextra $(ASAN) -DDBGINFO_SECTION_COPY -o $@ $<
+	$(CC) -std=c11 -Wall -Wextra $(ASAN) -DDBGINFO_SECTION_COPY -o $@ $< -lz
 
 # The gate runs BEFORE the suite, so that make stops on it rather than running
 # 118 checks whose sanitizer coverage is in doubt, and so that the suite's own
@@ -38,7 +38,7 @@ test: dbginfo
 # any of the lengths this program takes out of the DWARF sections themselves.
 overread: dbginfo.c dbginfo
 	@$(CC) -std=c11 -Wall -Wextra $(ASAN) -DDBGINFO_PLANT_OVERREAD \
-	  -o dbginfo-probe dbginfo.c
+	  -o dbginfo-probe dbginfo.c -lz
 	@if ASAN_OPTIONS=detect_leaks=0 ./dbginfo-probe --sections ./dbginfo 2>&1 \
 	    | grep -q 'runtime error\|Sanitizer'; then \
 	  echo '[overread] the sanitizer sees the end of the file buffer'; \
@@ -61,7 +61,7 @@ overread: dbginfo.c dbginfo
 # whole reason the flag exists.
 secread: dbginfo.c dbginfo
 	@$(CC) -std=c11 -Wall -Wextra $(ASAN) -DDBGINFO_SECTION_COPY \
-	  -DDBGINFO_PLANT_SECTION_OVERREAD -o dbginfo-secprobe dbginfo.c
+	  -DDBGINFO_PLANT_SECTION_OVERREAD -o dbginfo-secprobe dbginfo.c -lz
 	@if ASAN_OPTIONS=detect_leaks=0 ./dbginfo-secprobe --info ./dbginfo 2>&1 \
 	    | grep -q 'runtime error\|Sanitizer'; then \
 	  echo '[secread] the sanitizer sees the end of .debug_info'; \
@@ -95,7 +95,7 @@ secread: dbginfo.c dbginfo
 # Measured both ways.
 ubshalt: dbginfo.c dbginfo
 	@$(CC) -std=c11 -Wall -Wextra $(ASAN) -DDBGINFO_PLANT_UBSAN \
-	  -o dbginfo-ubsprobe dbginfo.c
+	  -o dbginfo-ubsprobe dbginfo.c -lz
 	@ASAN_OPTIONS=detect_leaks=0 \
 	 UBSAN_OPTIONS=halt_on_error=1:exitcode=86 \
 	 ./dbginfo-ubsprobe --line ./dbginfo >/dev/null 2>&1; \

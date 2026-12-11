@@ -17,6 +17,7 @@
 #include <inttypes.h>
 #include <errno.h>
 #include <stdarg.h>
+#include <zlib.h>
 
 /* ------------------------------------------------------------------ */
 /* bounds-checked cursor                                              */
@@ -782,6 +783,67 @@ static void elf_load(Elf *e, const char *path)
 	e->str_off = find_sec(e, ".debug_str_offsets");
 	e->addr = find_sec(e, ".debug_addr");
 
+	/* SHF_COMPRESSED: the section's bytes are an Elf32_Chdr or Elf64_Chdr
+	 * followed by a zlib stream, and sh_size is the compressed length.
+	 * Go and Rust ship debug info this way by default and so does ld with
+	 * --compress-debug-sections, so the most interesting real input was
+	 * the one this refused.
+	 *
+	 * ch_size is attacker-controlled and is what gets allocated, which is
+	 * the shdrbomb shape in miniature. The bound is not a ceiling: the
+	 * stream has to inflate to exactly ch_size, so a declared size larger
+	 * than the data produces is a refusal rather than a short buffer we go
+	 * on to read out of, and the allocation is exactly its contents on
+	 * every path that returns. readelf makes the same demand and says
+	 * "Unable to decompress section" when it is not met. */
+	for (size_t i = 0; i < e->nsec; i++) {
+		Sec *sc = &e->sec[i];
+		if (!(sc->flags & SHF_COMPRESSED) || !sc->name ||
+		    strncmp(sc->name, ".debug_", 7) != 0)
+			continue;
+		/* A truncated compressed section needs no case of its own: the
+		 * cursor has nothing to give and the header read below fails,
+		 * which is the same refusal for the same reason. */
+		Rd ch = rd_at(sc->data, sc->size, 0);
+		uint32_t ctype = rd_u32(&ch);
+		if (!is32)
+			(void)rd_u32(&ch);	/* ch_reserved */
+		uint64_t usize = rd_fixed(&ch, w);
+		(void)rd_fixed(&ch, w);		/* ch_addralign */
+		if (ch.err)
+			die("%s: %s: truncated compression header", path,
+			    sc->name);
+		/* shortcut: ELFCOMPRESS_ZSTD (2) is refused rather than linked
+		 * against libzstd, which would be a second dependency for a
+		 * format neither gcc nor clang defaults to here. */
+		if (ctype != 1)
+			die("%s: %s: compression type %u, only zlib (1) is "
+			    "supported", path, sc->name, ctype);
+		if (usize == 0 || usize > (uint64_t)SIZE_MAX)
+			die("%s: %s: implausible decompressed size %" PRIu64,
+			    path, sc->name, usize);
+		uint8_t *out = xmalloc((size_t)usize);
+		uLongf got = (uLongf)usize;
+		int zrc = uncompress(out, &got, sc->data + ch.pos,
+		                     (uLong)(sc->size - ch.pos));
+		if (zrc != Z_OK || got != usize) {
+			free(out);
+			die("%s: %s: zlib refused the stream (rc=%d, %lu of %"
+			    PRIu64 " bytes)", path, sc->name, zrc,
+			    (unsigned long)got, usize);
+		}
+		free(sc->owned);
+		sc->owned = out;
+		sc->data = out;
+		sc->size = (size_t)usize;
+		/* decl_size stays as the header declares it, which is the
+		 * COMPRESSED length: that is the number readelf -S prints and
+		 * the one --sections is compared against. Overwriting it made
+		 * every compressed section disagree with the oracle about its
+		 * own size while the DWARF inside it agreed. */
+		sc->flags &= ~(uint64_t)SHF_COMPRESSED;
+	}
+
 #ifdef DBGINFO_SECTION_COPY
 	/* The end of a section is not a boundary any sanitizer can see. The
 	 * whole file is one allocation and every section is a pointer into it,
@@ -804,25 +866,19 @@ static void elf_load(Elf *e, const char *path)
 		if (!sc->data || !sc->size || !sc->name ||
 		    strncmp(sc->name, ".debug_", 7) != 0)
 			continue;
+		if (sc->owned)
+			continue;	/* decompressed: already exactly sized */
 		sc->owned = xmalloc(sc->size);
 		memcpy(sc->owned, sc->data, sc->size);
 		sc->data = sc->owned;
 	}
 #endif
 
-	/* shortcut: SHF_COMPRESSED / .zdebug_* sections would need zlib or
-	 * zstd, which we refuse to link. Say so instead of printing garbage.
-	 * Upgrade path: shell out to objcopy --decompress-debug-sections. */
 	const Sec *check[] = { e->info, e->abbrev, e->str, e->line_str, e->line };
 	for (size_t i = 0; i < sizeof check / sizeof *check; i++)
 		if (check[i] && check[i]->truncated)
 			fprintf(stderr, "dbginfo: %s: %s extends past end of file,"
 			        " treating as empty\n", path, check[i]->name);
-	for (size_t i = 0; i < sizeof check / sizeof *check; i++)
-		if (check[i] && (check[i]->flags & SHF_COMPRESSED))
-			die("%s: %s is SHF_COMPRESSED; "
-			    "run objcopy --decompress-debug-sections first",
-			    path, check[i]->name);
 }
 
 /* ------------------------------------------------------------------ */

@@ -969,9 +969,38 @@ Ranked, strongest first:
       a toolchain one: gcc -m32 -g -c works here and dbginfo reads the result,
       but a .o is where readelf resolves DW_AT_low_pc against .text and we
       print the 0 the file holds.
-- [ ] `SHF_COMPRESSED` sections via a bundled inflate
+- [x] `SHF_COMPRESSED` sections via zlib
       why: Go and Rust binaries ship compressed debug info by default, so the
       most interesting real-world input is the one we currently refuse.
+      done: zlib, not a bundled inflate. METHOD allows it as the one C
+      dependency and 20 lines against several hundred is not a close call.
+      Elf32_Chdr and Elf64_Chdr differ by a reserved word and by field width,
+      so there is a fixture of each class: one layout used for both takes
+      ch_size out of the wrong place, which fails zlib64le and leaves
+      zlib32be green, measured.
+      ch_size is attacker-controlled and decides an allocation, which is the
+      shdrbomb shape again. The bound is not a ceiling: the stream must
+      inflate to exactly ch_size. zlib says Z_OK to an oversized destination
+      and reports the shorter length, so without that demand the section
+      would be parsed with its tail never written, a buffer larger than its
+      data with the size taken from the input. zbad zbig is that fixture and
+      with the demand dropped it refuses for another reason, "CU @0x32:
+      version 0 not supported", having read the uninitialised bytes.
+      Four broken compressed fixtures, no sweep here produces one: sh_size of
+      3, ch_size of 0, a byte flipped in the deflate stream past the zlib
+      framing, and ch_size 64 bytes too large.
+      decl_size keeps the COMPRESSED length, because that is what readelf -S
+      prints and what --sections is compared against. Overwriting it made
+      every compressed section disagree with the oracle about its own size
+      while the DWARF inside it agreed.
+      The wild binary is read directly now, no objcopy in front of it: a Go
+      binary whose .debug_info is 507 KB compressed and 1.47 MB inflated, 80
+      CUs and 41409 named DIEs, all 116 host checks still passing. The
+      comment that said we refuse to link zlib was in t/run.sh and is gone.
+      ELFCOMPRESS_ZSTD is still refused and says so. .zdebug_* is still not
+      recognised, because sections are found by name and that name is wrong.
+      240 -> 250 core checks, 73 -> 75 comparisons, 39 -> 42 diagnostics with
+      40 reached.
 - [ ] A seeded structure-aware fuzzer over `.debug_info` and `.debug_line`
       why: truncation and strided corruption are blunt; a fuzzer that mutates
       length fields and abbrev codes specifically would find the loop or

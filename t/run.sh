@@ -52,7 +52,7 @@ host_now=0        # set while a host-dependent input is being checked
 # mute tool, plus the host and agreement totals, plus this check itself. If a host input's passes ever leak
 # into the core counter, or a check is added to a core fixture without the
 # arithmetic being redone, this goes red.
-core_expected=240
+core_expected=250
 ok()   { if [ "$host_now" -eq 1 ]; then hpass=$((hpass+1)); else pass=$((pass+1)); fi
          printf 'ok   %s\n' "$*"; }
 bad()  { fail=$((fail+1))
@@ -1125,16 +1125,12 @@ for cand in $(grep -lsa -m1 '\.debug_info' /usr/bin/* /usr/lib/debug/* 2>/dev/nu
 	[ -f "$cand" ] || continue
 	line=$(readelf -S -W "$cand" 2>/dev/null | grep ' \.debug_info ') || continue
 	[ -n "$line" ] || continue
-	# "C" in the flags column means SHF_COMPRESSED; we deliberately refuse to
-	# link zlib, so hand it to objcopy first - the upgrade path our own error
-	# message names.
-	if printf '%s' "$line" | grep -q ' C  '; then
-		command -v objcopy >/dev/null || continue
-		objcopy --decompress-debug-sections "$cand" "$work/wild" 2>/dev/null \
-			|| continue
-	else
-		cp "$cand" "$work/wild" 2>/dev/null || continue
-	fi
+	# "C" in the flags column means SHF_COMPRESSED. This used to be handed to
+	# objcopy --decompress-debug-sections first, because the program refused
+	# such a file and said so; it is read directly now, which is one fewer
+	# tool between the file and the oracle and makes the most common real
+	# shape of debug info a first-class input here.
+	cp "$cand" "$work/wild" 2>/dev/null || continue
 	wild="wild"
 	echo "--- wild binary: $cand"
 	break
@@ -2117,7 +2113,7 @@ unpatched file all ten are built from)"
 	  "noshdr 1 no section headers" \
 	  "shentsize 1 implausible e_shentsize 32" \
 	  "extnum 1 truncated section header 0" \
-	  "compressed 1 is SHF_COMPRESSED" \
+	  "compressed 1 compression type 80, only zlib (1) is supported" \
 	  "bigsize 0 extends past end of file, treating as empty"; do
 		mname=${spec%% *}; mrest=${spec#* }
 		mwant=${mrest%% *}; mmsg=${mrest#* }
@@ -2270,9 +2266,17 @@ fi
 # the same bytes twice fails the third check rather than agreeing twice about
 # nothing.
 cat > "$work/endian.py" <<'ENPY'
-import struct, sys
+import struct, sys, zlib
 
 out, cls, order = sys.argv[1], int(sys.argv[2]), sys.argv[3]
+# SHF_COMPRESSED, written here rather than taken from gcc -gz=zlib so that the
+# fixture needs no compiler feature and no linker. The compressed form of a
+# section is an Elf32_Chdr or Elf64_Chdr, which differ by a reserved word and
+# by field width, followed by a zlib stream; sh_size is then the compressed
+# length. Both Chdr layouts are reached because the caller asks for one of
+# each class.
+COMPRESS = len(sys.argv) > 4 and sys.argv[4] == 'z'
+SHF_COMPRESSED = 0x800
 # "bad" is little-endian bytes under an EI_DATA the gABI does not define.
 # readelf reads such a file as little-endian, silently, exiting 0, so it is
 # here to hold a refusal out rather than to provoke one.
@@ -2343,9 +2347,20 @@ SECS[4] = ('.shstrtab', 3, shstr)
 
 EHSIZE = 52 if cls == 32 else 64
 SHENTSIZE = 40 if cls == 32 else 64
+def squeeze(name, data):
+    if not COMPRESS or not name.startswith('.debug_'):
+        return data, 0
+    chdr = u32(1)                              # ELFCOMPRESS_ZLIB
+    if cls == 64:
+        chdr += u32(0)                         # ch_reserved
+    chdr += word(len(data)) + word(1)          # ch_size, ch_addralign
+    return chdr + zlib.compress(data, 9), SHF_COMPRESSED
+
+
 pos, placed = EHSIZE, []
 for n, t, data in SECS:
-    placed.append((n, t, 0 if not n else pos, data))
+    data, fl = squeeze(n, data)
+    placed.append((n, t, 0 if not n else pos, data, fl))
     if n:
         pos += len(data)
 shoff = (pos + 7) & ~7
@@ -2361,12 +2376,12 @@ d += word(0) + word(0) + word(shoff) + u32(0)
 d += u16(EHSIZE) + u16(32 if cls == 32 else 56) + u16(0) + u16(SHENTSIZE) \
      + u16(len(SECS)) + u16(4)
 assert len(d) == EHSIZE, len(d)
-for n, t, off, data in placed:
+for n, t, off, data, fl in placed:
     if n:
         d += data
 d += b'\0' * (shoff - len(d))
-for n, t, off, data in placed:
-    h = u32(shname[n]) + u32(t) + word(0) + word(0)
+for n, t, off, data, fl in placed:
+    h = u32(shname[n]) + u32(t) + word(fl) + word(0)
     h += word(off) + word(len(data) if n else 0)
     h += u32(0) + u32(0) + word(1) + word(0)
     assert len(h) == SHENTSIZE, len(h)
@@ -2502,6 +2517,139 @@ for ec in 64 32; do
 	   "orders)"
     fi
 done
+
+# SHF_COMPRESSED, which was a refusal until zlib was linked. Go and Rust ship
+# debug info this way by default, so the most interesting real input was the
+# one we declined. One fixture per ELF class, because the compression header
+# is 12 bytes in a 32-bit object and 24 in a 64-bit one: the second has a
+# reserved word the first has not, and a reader that used one layout for both
+# would read ch_size out of the wrong place.
+#
+# The content is the same unit as the fixtures above, so the third check is
+# the one that matters: our own answer has to be identical compressed and not,
+# all 17 facts of it, which no comparison against readelf alone establishes.
+for zspec in "64 le" "32 be"; do
+	zc=${zspec% *}; zo=${zspec#* }
+	zf="zlib$zc$zo"
+	python3 "$work/endian.py" "$work/$zf" "$zc" "$zo" z || {
+		bad "$zf: the generator did not write the fixture"
+		continue
+	}
+	zrline=$(readelf -S -W "$work/$zf" 2>/dev/null | grep ' \.debug_info ')
+	readelf --debug-dump=info "$work/$zf" >"$work/$zf.re" 2>"$work/$zf.err"
+	zrc=$?
+	zcu=$(grep -c 'Compilation Unit @' "$work/$zf.re")
+	if ! printf '%s' "$zrline" | grep -q ' C  '; then
+		bad "$zf oracle: readelf does not report .debug_info as" \
+		    "compressed, so the fixture is not the case it is for"
+		continue
+	elif [ "$zrc" -ne 0 ] || [ -s "$work/$zf.err" ] || [ "$zcu" -ne 1 ]; then
+		bad "$zf oracle: readelf exited $zrc with" \
+		    "$(wc -c < "$work/$zf.err") bytes on stderr and $zcu" \
+		    "compilation units, so it cannot inflate the fixture either"
+		continue
+	else
+		ok "$zf oracle (readelf reports .debug_info compressed and" \
+		   "still reads one CU)"
+	fi
+	"$DD" --info "$work/$zf" >"$work/$zf.mine" 2>>"$diag"
+	zmrc=$?
+	zdiff=$(python3 "$work/endiancmp.py" "$work/$zf.re" "$work/$zf.mine" \
+		readelf ours 2>&1)
+	if [ "$zmrc" -ne 0 ]; then
+		bad "$zf: dbginfo exited $zmrc"
+	elif [ -n "${zdiff##*facts}" ] || [ -z "$zdiff" ]; then
+		bad "$zf: $zdiff"
+	else
+		agree=$((agree + 1))
+		ok "$zf ($zdiff agree with readelf, exit 0)"
+	fi
+	zsame=$(python3 "$work/endiancmp.py" "$work/endian$zc$zo.mine" \
+		"$work/$zf.mine" ours ours 2>&1)
+	if [ -n "${zsame##*facts}" ] || [ -z "$zsame" ]; then
+		bad "$zf: our own answer differs compressed and uncompressed," \
+		    "so inflating the section changed the parse: $zsame"
+	else
+		ok "$zf matches the uncompressed fixture ($zsame, ours both" \
+		   "times)"
+	fi
+done
+
+# Four ways a compressed section can be wrong that no sweep above produces:
+# the corruption sweeps only touch the .debug_* bytes of an uncompressed
+# fixture, and this file had no compressed fixture at all until now. Each is
+# three bytes patched over zlib64le, and the claim is the usual pair: we refuse
+# for that reason rather than another, and readelf cannot read the section
+# either.
+cat > "$work/zbad.py" <<'ZBPY'
+import struct, sys
+
+src, out = sys.argv[1], sys.argv[2]
+d = bytearray(open(src, 'rb').read())
+shoff, = struct.unpack_from('<Q', d, 0x28)
+shent, shnum, shstrndx = struct.unpack_from('<HHH', d, 0x3a)
+stroff, = struct.unpack_from('<Q', d, shoff + shstrndx * shent + 0x18)
+info = None
+for i in range(shnum):
+    o, = struct.unpack_from('<I', d, shoff + i * shent)
+    if d[stroff + o:d.index(b'\0', stroff + o)] == b'.debug_info':
+        info = shoff + i * shent
+assert info is not None
+off, size = struct.unpack_from('<QQ', d, info + 0x18)
+
+
+def write(n, f):
+    b = bytearray(d)
+    f(b)
+    open(out + '/' + n, 'wb').write(bytes(b))
+
+
+# sh_size of 3, which cannot hold even the first field of an Elf64_Chdr.
+write('ztrunc', lambda b: struct.pack_into('<Q', b, info + 0x20, 3))
+# ch_size of 0: nothing to inflate into, and a zero-byte allocation is the
+# same blindness in miniature as a buffer larger than its data.
+write('zsize', lambda b: struct.pack_into('<Q', b, off + 8, 0))
+# One byte of the deflate stream, past the Elf64_Chdr and past the two-byte
+# zlib header, so it is the compressed data rather than the framing.
+write('zjunk', lambda b: b.__setitem__(off + 24 + 4, b[off + 24 + 4] ^ 0xff))
+# ch_size 64 bytes larger than the stream really inflates to. zlib says Z_OK
+# to this and reports the shorter length, so without the demand that the two
+# agree we would parse a section whose last 64 bytes were never written: a
+# buffer larger than its data, allocated by us, out of a number in the file.
+write('zbig', lambda b: struct.pack_into(
+    '<Q', b, off + 8, struct.unpack_from('<Q', b, off + 8)[0] + 64))
+ZBPY
+if python3 "$work/zbad.py" "$work/zlib64le" "$work/elfmut"; then
+	for zspec in "ztrunc truncated compression header" \
+	             "zsize implausible decompressed size 0" \
+	             "zjunk zlib refused the stream" \
+	             "zbig zlib refused the stream"; do
+		zbn=${zspec%% *}; zbm=${zspec#* }
+		zbout=$(timeout 10 "$DD" --all "$work/elfmut/$zbn" 2>&1 >/dev/null)
+		zbrc=$?
+		printf '%s\n' "$zbout" >> "$diag"
+		readelf --debug-dump=info "$work/elfmut/$zbn" \
+			>"$work/elfmut/$zbn.re" 2>/dev/null
+		zbcu=$(grep -c 'Compilation Unit @' "$work/elfmut/$zbn.re")
+		if [ "$zbrc" -ne 1 ]; then
+			bad "zbad $zbn: exit $zbrc, expected 1:" \
+			    "$(printf '%s\n' "$zbout" | head -1)"
+		elif ! printf '%s\n' "$zbout" | grep -q "$zbm"; then
+			bad "zbad $zbn: refused for another reason, so that" \
+			    "check did not run:" \
+			    "$(printf '%s\n' "$zbout" | head -1)"
+		elif [ "$zbcu" -ne 0 ]; then
+			bad "zbad $zbn: readelf still reads $zbcu compilation" \
+			    "unit(s), so refusing it is our disagreement with" \
+			    "readelf rather than a broken stream"
+		else
+			ok "zbad $zbn (exit 1, $zbm; readelf reads no" \
+			   "compilation unit either)"
+		fi
+	done
+else
+	bad "zbad: could not build the four broken compressed fixtures"
+fi
 # --------------------------------------------- the harness's own assertions
 # Every green line above is a claim that an assertion ran and agreed. Nothing
 # in the file could tell that apart from an assertion that no longer fires at
@@ -2828,11 +2976,11 @@ fi
 #
 # The host side is 9 per input rather than a literal, because all four host
 # inputs are real binaries and a clone has none of them.
-if [ "$agree" -eq 73 ] && [ "$hagree" -eq "$((nhost * 11))" ]; then
+if [ "$agree" -eq 75 ] && [ "$hagree" -eq "$((nhost * 11))" ]; then
 	ok "agreement count ($agree core, $hagree host)"
 else
 	bad "agreement count: $agree core and $hagree host checks compared a" \
-	    "fact against readelf, expected 73 and $((nhost * 11))"
+	    "fact against readelf, expected 75 and $((nhost * 11))"
 fi
 
 # Gate the two counters against each other. The literal above is the number

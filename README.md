@@ -1,9 +1,10 @@
 # dbginfo
 
-A single-file C11 program that parses ELF64 section headers and decodes DWARF 2
+A single-file C11 program that parses ELF32 and ELF64 section headers, of
+either byte order, and decodes DWARF 2
 through 5 debug information - compilation units, abbreviation tables, the DIE
-tree with attribute values, and the line-number program - with no libelf, no
-libdwarf and no zlib.
+tree with attribute values, and the line-number program - with no libelf and
+no libdwarf. zlib is linked, for `SHF_COMPRESSED` sections and nothing else.
 
 ```
 $ cat hello.c
@@ -289,7 +290,7 @@ ok   elfhdr trunchdr (exit 1, truncated ELF header; readelf reads no compilation
 ok   elfhdr noshdr (exit 1, no section headers; readelf reads no compilation unit either)
 ok   elfhdr shentsize (exit 1, implausible e_shentsize 32; readelf reads no compilation unit either)
 ok   elfhdr extnum (exit 1, truncated section header 0; readelf reads no compilation unit either)
-ok   elfhdr compressed (exit 1, is SHF_COMPRESSED; readelf reads no compilation unit either)
+ok   elfhdr compressed (exit 1, compression type 80, only zlib (1) is supported; readelf reads no compilation unit either)
 ok   elfhdr bigsize (exit 0, extends past end of file, treating as empty; readelf reads no compilation unit either)
 ok   elfhdr resinfo (exit 1, CU @0x0: reserved length; readelf --debug-dump=info objects too)
 ok   elfhdr resline (exit 1, line unit @0x0: reserved length; readelf --debug-dump=rawline objects too)
@@ -312,26 +313,36 @@ ok   endian32be (17 facts agree with readelf, exit 0)
 ok   endian32bad oracle (readelf reads one CU, silent on stderr)
 ok   endian32bad (17 facts agree with readelf, exit 0)
 ok   endian32 pair (readelf reads the same 17 facts from both byte orders)
+ok   zlib64le oracle (readelf reports .debug_info compressed and still reads one CU)
+ok   zlib64le (17 facts agree with readelf, exit 0)
+ok   zlib64le matches the uncompressed fixture (17 facts, ours both times)
+ok   zlib32be oracle (readelf reports .debug_info compressed and still reads one CU)
+ok   zlib32be (17 facts agree with readelf, exit 0)
+ok   zlib32be matches the uncompressed fixture (17 facts, ours both times)
+ok   zbad ztrunc (exit 1, truncated compression header; readelf reads no compilation unit either)
+ok   zbad zsize (exit 1, implausible decompressed size 0; readelf reads no compilation unit either)
+ok   zbad zjunk (exit 1, zlib refused the stream; readelf reads no compilation unit either)
+ok   zbad zbig (exit 1, zlib refused the stream; readelf reads no compilation unit either)
 ok   harness_floors_fire (14 FAIL, exit 1, at least 10, 10 named)
 ok   harness_report_fires (11 FAIL, exit 1, at least 11, 11 named)
 ok   harness_exit_checks_fire (16 FAIL, exit 1, at least 16, 16 named)
 ok   harness_oracle_fires (1 FAIL, exit 1, at least 1, 1 named)
 ok   directory argument errors cleanly
-ok   diagnostics reached (37 of 39 error paths in dbginfo.c; the 2 unreached are written down with a reason each)
-ok   self_run_goes_red (against a mute tool: 133 passed, 150 failed, exit 1)
+ok   diagnostics reached (40 of 42 error paths in dbginfo.c; the 2 unreached are written down with a reason each)
+ok   self_run_goes_red (against a mute tool: 135 passed, 158 failed, exit 1)
 ok   host total (4 host inputs, 116 checks)
 ok   agreement count (73 core, 44 host)
 ok   required constructs (34 of 34 reached by the fixtures built here)
-ok   core total (240 checks from inputs built here)
+ok   core total (250 checks from inputs built here)
 
 plus 116 passed from inputs this machine happens to have: d64 cpp5 c5 wild
 of which 73 and 44 compare a fact against readelf; the rest read one
 tool alone, sweep for crashes, or check this file
-240 passed, 0 failed
+250 passed, 0 failed
 ```
 
-Two numbers, and which one is which matters more than either. 356 checks ran.
-240 of them come from inputs this file builds from source, and that is the
+Two numbers, and which one is which matters more than either. 366 checks ran.
+250 of them come from inputs this file builds from source, and that is the
 headline, because it is the figure a fresh clone reproduces on any machine
 with gcc. The other 116 come from four inputs that are host state: `-gdwarf64`
 needs gcc 11, `cpp5` needs g++, `c5` needs clang, and `wild` is whatever
@@ -347,11 +358,11 @@ arriving with the host, which is what `classv` and `zstdf` were each found
 doing.
 
 Re-measured on a fresh clone with the four conditions forced false, after the
-figures moved: `240 passed, 0 failed`, the same headline as here, with
+figures moved: `250 passed, 0 failed`, the same headline as here, with
 `host total (0 host inputs, 0 checks)`, a `plus` line reading 0, and four
 `SKIP` lines naming 64-bit DWARF, templates and `DW_AT_specification`,
 `DW_FORM_strx`/`addrx` with the `str_offsets_base` prescan, and the
-third-party producer. A clone with all four present prints the 240 and 116 in
+third-party producer. A clone with all four present prints the 250 and 116 in
 the transcript above. `core total` gates the two counters against each other against a
 literal written beside them in `t/run.sh`: deleting the line that routes a
 host input's passes into the host counter gives `FAIL core total: counted 238,
@@ -368,18 +379,18 @@ now gives `FAIL host total: 4 host inputs accounted for 4 checks, expected
 88`, measured when the host contributed 88. On a clone with no g++, no clang, no gcc 11 and no third-party binary it
 expects 0 of them and says so.
 
-A third number says what the headline is not. Of the 240 core checks, 73 put
+A third number says what the headline is not. Of the 250 core checks, 75 put
 a fact dbginfo printed beside the same fact from readelf: eleven comparisons on
 each of the six fixtures built here, plus the one `abbrevsyn` can make and the
 six the class-and-byte-order fixtures make. The
-other 167 read readelf alone (the eleven floors, `oracle_clean`, the
+other 175 read readelf alone (the eleven floors, `oracle_clean`, the
 required-construct list and the two oracle preconditions), or dbginfo
 alone (its four exit statuses and the three sweeps), or both without comparing
 a fact (the shrink-accept classification, which asks readelf whether it
 objects to the same mutant, and the nested-base pair), or neither
 (`check_count`, the two totals, this file running itself against a mute
 tool, and the diagnostic-reachability check). Every one of them can fail and several have, but none of them is an
-agreement with readelf, and `240 passed` should not be read as 240 of those.
+agreement with readelf, and `250 passed` should not be read as 250 of those.
 `sqlr` is where this question comes from: 52 of its 194 "agreements with
 SQLite" turned out never to invoke the program under test at all.
 
@@ -1003,8 +1014,10 @@ detection on.
 
 The `wild` row depends on what the machine happens to have installed. Here it
 is a Go binary (`/usr/bin/host-spawn`, 80 CUs, 41409 named DIEs, 122180 line
-rows), decompressed with `objcopy --decompress-debug-sections` first because its
-debug sections are `SHF_COMPRESSED`. It is the strongest oracle here and the
+rows). Its debug sections are `SHF_COMPRESSED`: a 507 KB `.debug_info` that
+inflates to 1.47 MB, which used to be handed to `objcopy
+--decompress-debug-sections` first and is read directly now. It is the
+strongest oracle here and the
 least reproducible, which is why its 22 checks are in the host counter rather
 than the headline. Each fixture contributes 22 checks.
 
@@ -1140,6 +1153,42 @@ input that holds a plausible refusal out. The count of facts is a literal
 rather than a floor, because an attribute dropped from both sides at once is a
 shrinking agreement that a floor set below it cannot see.
 
+### SHF_COMPRESSED, and the number that must not be trusted
+
+Go and Rust ship debug info compressed by default, and so does `ld
+--compress-debug-sections`, so the most interesting real input was the one
+this refused. A compressed section's bytes are an `Elf32_Chdr` or
+`Elf64_Chdr` followed by a zlib stream, and `sh_size` is the compressed
+length. The two header layouts differ by a reserved word and by field width,
+which is why there is a fixture of each class: a reader using one layout for
+both takes `ch_size` out of the wrong place, which fails `zlib64le` and
+leaves `zlib32be` green, measured.
+
+`ch_size` is the declared decompressed length and it is attacker-controlled,
+so it is the `shdrbomb` shape again: a number in the file deciding an
+allocation. The bound is not a ceiling. The stream has to inflate to exactly
+`ch_size`, so a declared size larger than the data produces is a refusal
+rather than a short buffer we go on to read out of, and the allocation is
+exactly its contents on every path that returns. zlib says `Z_OK` to an
+oversized destination and reports the shorter length, so without that demand
+the section would be parsed with its tail never written, which is the
+buffer-larger-than-its-data shape with the size taken from the input.
+`zbad zbig` is that fixture: with the exactness demand dropped it refuses for
+another reason entirely, `CU @0x32: version 0 not supported`, having read the
+uninitialised bytes.
+
+Four broken compressed fixtures, three bytes patched each, because no sweep
+here produces one: `sh_size` of 3, too small for the first field of the
+header; `ch_size` of 0; one byte flipped in the deflate stream past the zlib
+framing; and `ch_size` 64 bytes too large. Each requires both halves, that we
+refuse for that reason rather than another and that readelf reads no
+compilation unit out of the same file.
+
+`decl_size` keeps the compressed length on purpose. It is what `readelf -S`
+prints and what `--sections` is compared against, and overwriting it with the
+inflated size made every compressed section disagree with the oracle about
+its own size while the DWARF inside it agreed.
+
 ## Status
 
 Works, and agrees with readelf on every fact it prints.
@@ -1177,11 +1226,11 @@ C and C++, `-O0` and `-O2`.
 
 What does not work.
 
-- Compressed debug sections. `SHF_COMPRESSED` and `.zdebug_*` are refused
-  with a diagnostic naming `objcopy --decompress-debug-sections`, because
-  linking zlib is off the table. This is the common case for Go and Rust
-  binaries, so the most interesting input in the wild needs a preprocessing
-  step.
+- `.zdebug_*`, the pre-gABI compressed section naming GNU used before
+  `SHF_COMPRESSED` existed, is not recognised: those sections are found by
+  name and the name is wrong. `SHF_COMPRESSED` itself is read, with zlib.
+  `ELFCOMPRESS_ZSTD` is refused and says so, rather than linking libzstd for
+  a form neither gcc nor clang defaults to here.
 - Split DWARF. `-gsplit-dwarf` gives you the skeleton unit and nothing
   else. We do not follow `DW_AT_dwo_name` into the `.dwo` file, and we do not
   follow `.gnu_debuglink` either. readelf does both, so this is the one case
