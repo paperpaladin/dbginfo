@@ -918,7 +918,7 @@ Ranked, strongest first:
       DW_AT_inline, since an attribute name is collected now as well as a tag
       and a form. 171 -> 183 core checks, 55 -> 61 readelf comparisons, 96 ->
       104 from the host.
-- [ ] Expand `.debug_rnglists` / `.debug_ranges` for `DW_AT_ranges`
+- [x] Expand `.debug_rnglists` / `.debug_ranges` for `DW_AT_ranges`
       why: optimised and inlined code has discontiguous address ranges, so
       `--O2` output today hides where a function actually lives.
       landed: both sections, compared against readelf --debug-dump=Ranges,
@@ -944,13 +944,26 @@ Ranked, strongest first:
       neither gcc's nor clang's output here. Those four are decoded off the
       DWARF 5 list and are not verified, which the README says.
       250 -> 257 core checks, 75 -> 81 comparisons, 116 -> 120 host checks.
-      remains: the base address. It comes from the root DIE's DW_AT_low_pc
-      and no fixture built here has one, because at -O2 gcc puts DW_AT_ranges
-      on the CU and emits DW_RLE_base_address rather than leaning on the
-      unit's address. Forcing that base to 0 leaves all six core fixtures
-      green and fails only the Go binary, so the rule is covered by host
-      state alone. A hand-built fixture with a root low_pc and an
-      offset_pair list is the next commit.
+      then: the base address, in a second commit. It comes from the root
+      DIE's DW_AT_low_pc and no fixture gcc builds here has one, because at
+      -O2 gcc puts DW_AT_ranges on the CU and emits DW_RLE_base_address
+      rather than leaning on the unit's address. Forcing that base to 0 left
+      all six core fixtures green and failed the Go binary alone, so the rule
+      was covered by host state.
+      rngsyn holds it now, written rather than compiled since nothing on hand
+      emits the shape: the root carries DW_AT_low_pc 0x1122334455667788 and a
+      DW_AT_ranges pointing at one DW_RLE_offset_pair of 0x10 and 0x20, so
+      the two addresses readelf prints exist only if the base came from the
+      unit. The same plant now gives "FAIL rngsyn base: we expanded the
+      offset pair to [0x10-0x20]" in the core, on any machine.
+      Three checks, since readelf resolving the pair as expected is a
+      separate claim from the two tools agreeing: the oracle check names the
+      two addresses it requires, so a fixture that stopped reaching the rule
+      fails there rather than letting the comparison agree about an
+      unresolved offset. The fact count moved from a literal in the
+      comparator to an argument, because this variant carries one attribute
+      more and a shared literal would have had to be a floor.
+      257 -> 260 core checks, 81 -> 83 comparisons.
 - [ ] Follow `DW_AT_dwo_name` into `.dwo` files for split DWARF
       why: `-gsplit-dwarf` currently yields a skeleton unit and nothing else,
       which is the one case where readelf prints facts we cannot.

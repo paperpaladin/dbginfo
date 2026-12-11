@@ -53,7 +53,7 @@ host_now=0        # set while a host-dependent input is being checked
 # mute tool, plus the host and agreement totals, plus this check itself. If a host input's passes ever leak
 # into the core counter, or a check is added to a core fixture without the
 # arithmetic being redone, this goes red.
-core_expected=257
+core_expected=260
 ok()   { if [ "$host_now" -eq 1 ]; then hpass=$((hpass+1)); else pass=$((pass+1)); fi
          printf 'ok   %s\n' "$*"; }
 bad()  { fail=$((fail+1))
@@ -2349,6 +2349,12 @@ out, cls, order = sys.argv[1], int(sys.argv[2]), sys.argv[3]
 # each class.
 COMPRESS = len(sys.argv) > 4 and sys.argv[4] == 'z'
 SHF_COMPRESSED = 0x800
+# 'r' adds a DW_AT_ranges on the root DIE and a .debug_rnglists holding one
+# DW_RLE_offset_pair. The root already carries DW_AT_low_pc, and an
+# offset_pair is read relative to it, so the two absolute addresses readelf
+# prints are the only place that rule is visible: every fixture gcc builds
+# here puts DW_AT_ranges on a CU with no low_pc at all.
+RANGES = len(sys.argv) > 4 and sys.argv[4] == 'r'
 # "bad" is little-endian bytes under an EI_DATA the gABI does not define.
 # readelf reads such a file as little-endian, silently, exiting 0, so it is
 # here to hold a refusal out rather than to provoke one.
@@ -2384,8 +2390,11 @@ for s in ('dbginfo endian fixture', 'endian.c', 'subject', 'long int'):
 # code, tag, has-children, [(attribute, form)]. Between them these reach a
 # 2-byte, a 4-byte and an 8-byte field, which is the whole point: data1 and
 # the LEB128 codes read the same either way round and prove nothing.
+ROOT = [(0x25, 0x0e), (0x03, 0x0e), (0x13, 0x05), (0x11, 0x01)]
+if RANGES:
+    ROOT.append((0x55, 0x17))                  # DW_AT_ranges, sec_offset
 ABBREV = [
-    (1, 0x11, 1, [(0x25, 0x0e), (0x03, 0x0e), (0x13, 0x05), (0x11, 0x01)]),
+    (1, 0x11, 1, ROOT),
     (2, 0x34, 0, [(0x03, 0x0e), (0x3b, 0x05), (0x49, 0x13)]),
     (3, 0x24, 0, [(0x03, 0x0e), (0x0b, 0x0b), (0x3e, 0x0b)]),
 ]
@@ -2402,6 +2411,16 @@ abbrev += uleb(0)
 hdr_len = 4 + 2 + 1 + 1 + 4      # length, version, unit_type, addr_size, abbrev
 cu = uleb(1) + u32(stroff['dbginfo endian fixture']) \
      + u32(stroff['endian.c']) + u16(29) + word(LOW_PC)
+# The list starts straight after the 12-byte .debug_rnglists header, and the
+# two offsets are deliberately not round so that a reader taking the base from
+# the ELF class or from zero cannot land on the same answer by accident.
+RNG_OFF, RNG_LO, RNG_HI = 12, 0x10, 0x20
+rnglists = b''
+if RANGES:
+    cu += u32(RNG_OFF)
+    body_r = u16(5) + u8(ASZ) + u8(0) + u32(0) \
+        + u8(0x04) + uleb(RNG_LO) + uleb(RNG_HI) + u8(0x00)
+    rnglists = u32(len(body_r)) + body_r
 base_at = hdr_len + len(cu) + len(uleb(2) + u32(0) + u16(0) + u32(0))
 cu += uleb(2) + u32(stroff['subject']) + u16(4660) + u32(base_at)
 cu += uleb(3) + u32(stroff['long int']) + u8(ASZ) + u8(0x05)  # DW_ATE_signed
@@ -2410,12 +2429,15 @@ body = u16(5) + u8(1) + u8(ASZ) + u32(0) + cu
 info = u32(len(body)) + body
 
 SECS = [('', 0, b''), ('.debug_abbrev', 1, abbrev), ('.debug_info', 1, info),
-        ('.debug_str', 1, strs), ('.shstrtab', 3, b'')]
+        ('.debug_str', 1, strs)]
+if RANGES:
+    SECS.append(('.debug_rnglists', 1, rnglists))
+SECS.append(('.shstrtab', 3, b''))
 shstr, shname = b'', {}
 for n, _, _ in SECS:
     shname[n] = len(shstr)
     shstr += n.encode() + b'\0'
-SECS[4] = ('.shstrtab', 3, shstr)
+SECS[-1] = ('.shstrtab', 3, shstr)
 
 EHSIZE = 52 if cls == 32 else 64
 SHENTSIZE = 40 if cls == 32 else 64
@@ -2446,7 +2468,7 @@ MACH = {(32, 'le'): 3, (64, 'le'): 62, (32, 'be'): 20, (64, 'be'): 22}
 d += u16(1) + u16(MACH[(cls, 'be' if order == 'be' else 'le')]) + u32(1)
 d += word(0) + word(0) + word(shoff) + u32(0)
 d += u16(EHSIZE) + u16(32 if cls == 32 else 56) + u16(0) + u16(SHENTSIZE) \
-     + u16(len(SECS)) + u16(4)
+     + u16(len(SECS)) + u16(len(SECS) - 1)
 assert len(d) == EHSIZE, len(d)
 for n, t, off, data, fl in placed:
     if n:
@@ -2473,6 +2495,10 @@ import re, sys
 
 def norm(v):
     v = v.strip()
+    # Our DW_AT_ranges value is followed by the expanded list, which readelf
+    # prints in a dump of its own. The pairs are compared there; here the
+    # value is the section offset both tools print.
+    v = re.sub(r'\s*\[0x[0-9a-f]+-0x[0-9a-f]+\]', '', v)
     v = re.sub(r'^\((?:indirect |indexed )?(?:line )?string[^)]*\):\s*', '', v)
     if len(v) > 1 and v[0] == '"' and v[-1] == '"':
         v = v[1:-1]
@@ -2531,9 +2557,11 @@ if a != b:
     sys.exit(1)
 # The fixture is fixed, so the count is a literal rather than a floor: an
 # attribute dropped from both sides at once is a shrinking agreement, which a
-# floor set below it cannot see.
-if len(a) != 17:
-    print('%d facts, not the 17 the fixture holds' % len(a))
+# floor set below it cannot see. The caller says which literal, because the
+# ranges variant carries one attribute more.
+want = int(sys.argv[5]) if len(sys.argv) > 5 else 17
+if len(a) != want:
+    print('%d facts, not the %d the fixture holds' % (len(a), want))
     sys.exit(1)
 print('%d facts' % len(a))
 ENCPY
@@ -2646,6 +2674,62 @@ for zspec in "64 le" "32 be"; do
 		   "times)"
 	fi
 done
+
+# The base address a range list is read against, which no fixture gcc builds
+# here holds. At -O2 gcc puts DW_AT_ranges on a CU with no DW_AT_low_pc and
+# emits DW_RLE_base_address entries, so the rule "the base is the root DIE's
+# low_pc" was exercised only by this machine's Go binary: forcing that base to
+# 0 left all six core fixtures green and failed `wild` alone, measured. That
+# is coverage arriving with the machine.
+#
+# This fixture holds it instead. The root carries DW_AT_low_pc
+# 0x1122334455667788 and a DW_AT_ranges pointing at one DW_RLE_offset_pair of
+# 0x10 and 0x20, so readelf prints two absolute addresses that exist only if
+# the base came from the unit.
+rngf="$work/rngsyn"
+if python3 "$work/endian.py" "$rngf" 64 le r; then
+	readelf --debug-dump=info "$rngf" >"$rngf.re" 2>"$rngf.err"
+	rgrc=$?
+	readelf --debug-dump=Ranges "$rngf" >"$rngf.rng" 2>>"$rngf.err"
+	rgrc2=$?
+	rgpair=$(sed -n 's/^ *[0-9a-f]\{8\} \([0-9a-f]*\) \([0-9a-f]*\) *$/0x\1-0x\2/p' \
+		"$rngf.rng" | tr '\n' ' ')
+	if [ "$rgrc" -ne 0 ] || [ "$rgrc2" -ne 0 ] || [ -s "$rngf.err" ]; then
+		bad "rngsyn oracle: readelf exited $rgrc/$rgrc2 with" \
+		    "$(wc -c < "$rngf.err") bytes on stderr"
+	elif [ "$rgpair" != "0x1122334455667798-0x11223344556677a8 " ]; then
+		bad "rngsyn oracle: readelf resolved the offset pair to" \
+		    "[$rgpair], not to the root's low_pc plus 0x10 and 0x20," \
+		    "so the fixture does not reach the rule it is for"
+	else
+		ok "rngsyn oracle (readelf resolves the pair against the" \
+		   "root's DW_AT_low_pc: $rgpair)"
+	fi
+	"$DD" --info "$rngf" >"$rngf.mine" 2>>"$diag"
+	rgmrc=$?
+	rgmine=$(sed -n 's/.*DW_AT_ranges = [^ ]* \[\(.*\)\]$/\1/p' "$rngf.mine")
+	rgdiff=$(python3 "$work/endiancmp.py" "$rngf.re" "$rngf.mine" \
+		readelf ours 18 2>&1)
+	if [ "$rgmrc" -ne 0 ]; then
+		bad "rngsyn: dbginfo exited $rgmrc"
+	elif [ -n "${rgdiff##*facts}" ] || [ -z "$rgdiff" ]; then
+		bad "rngsyn: $rgdiff"
+	else
+		agree=$((agree + 1))
+		ok "rngsyn ($rgdiff agree with readelf, exit 0)"
+	fi
+	if [ "$rgmine" != "0x1122334455667798-0x11223344556677a8" ]; then
+		bad "rngsyn base: we expanded the offset pair to [$rgmine]," \
+		    "where readelf has 0x1122334455667798-0x11223344556677a8:" \
+		    "the base address did not come from the root's low_pc"
+	else
+		agree=$((agree + 1))
+		ok "rngsyn base (offset pair resolved against the root's" \
+		   "low_pc, same two addresses as readelf)"
+	fi
+else
+	bad "rngsyn: the generator did not write the ranges fixture"
+fi
 
 # Four ways a compressed section can be wrong that no sweep above produces:
 # the corruption sweeps only touch the .debug_* bytes of an uncompressed
@@ -3055,11 +3139,11 @@ fi
 #
 # The host side is 9 per input rather than a literal, because all four host
 # inputs are real binaries and a clone has none of them.
-if [ "$agree" -eq 81 ] && [ "$hagree" -eq "$((nhost * 12))" ]; then
+if [ "$agree" -eq 83 ] && [ "$hagree" -eq "$((nhost * 12))" ]; then
 	ok "agreement count ($agree core, $hagree host)"
 else
 	bad "agreement count: $agree core and $hagree host checks compared a" \
-	    "fact against readelf, expected 81 and $((nhost * 12))"
+	    "fact against readelf, expected 83 and $((nhost * 12))"
 fi
 
 # Gate the two counters against each other. The literal above is the number
