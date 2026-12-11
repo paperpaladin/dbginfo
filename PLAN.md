@@ -921,6 +921,36 @@ Ranked, strongest first:
 - [ ] Expand `.debug_rnglists` / `.debug_ranges` for `DW_AT_ranges`
       why: optimised and inlined code has discontiguous address ranges, so
       `--O2` output today hides where a function actually lives.
+      landed: both sections, compared against readelf --debug-dump=Ranges,
+      which resolves every entry to an absolute address. The comparison is
+      the multiset of (begin, end) pairs and it is exact rather than a
+      subset: g5opt and g4opt hold six each and one list per DW_AT_ranges
+      attribute in both.
+      No per-fixture floor. Four of the six core fixtures are at -O0 and hold
+      no ranges at all, so a floor keyed on a fixture's own contents would be
+      a required list read off the subject. The floor is global, 12 over the
+      fixtures built here, and breaking the oracle-side regex gives "FAIL
+      ranges floor: readelf found 0 ... expected 12" while every per-fixture
+      comparison still agrees about nothing.
+      Two self-check findings worth more than the feature. The first version
+      set both sides aside when dbginfo had failed to run, so the comparison
+      "would not count": that makes them equal and a crashed tool reads as
+      agreement, which harness_exit_checks_fire reported. And the self-check
+      victim was g5, at -O0, where ranges cannot be made to fail, so a named
+      assertion could not be shown to fire; it is g5opt now.
+      Four of the eight DW_RLE kinds are reached and verified: end_of_list,
+      offset_pair, base_address, start_length. The three indexed kinds go
+      through .debug_addr, which split DWARF produces, and start_end is in
+      neither gcc's nor clang's output here. Those four are decoded off the
+      DWARF 5 list and are not verified, which the README says.
+      250 -> 257 core checks, 75 -> 81 comparisons, 116 -> 120 host checks.
+      remains: the base address. It comes from the root DIE's DW_AT_low_pc
+      and no fixture built here has one, because at -O2 gcc puts DW_AT_ranges
+      on the CU and emits DW_RLE_base_address rather than leaning on the
+      unit's address. Forcing that base to 0 leaves all six core fixtures
+      green and fails only the Go binary, so the rule is covered by host
+      state alone. A hand-built fixture with a root low_pc and an
+      offset_pair list is the next commit.
 - [ ] Follow `DW_AT_dwo_name` into `.dwo` files for split DWARF
       why: `-gsplit-dwarf` currently yields a skeleton unit and nothing else,
       which is the one case where readelf prints facts we cannot.

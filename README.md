@@ -323,32 +323,33 @@ ok   zbad ztrunc (exit 1, truncated compression header; readelf reads no compila
 ok   zbad zsize (exit 1, implausible decompressed size 0; readelf reads no compilation unit either)
 ok   zbad zjunk (exit 1, zlib refused the stream; readelf reads no compilation unit either)
 ok   zbad zbig (exit 1, zlib refused the stream; readelf reads no compilation unit either)
-ok   harness_floors_fire (14 FAIL, exit 1, at least 10, 10 named)
-ok   harness_report_fires (11 FAIL, exit 1, at least 11, 11 named)
-ok   harness_exit_checks_fire (16 FAIL, exit 1, at least 16, 16 named)
+ok   harness_floors_fire (15 FAIL, exit 1, at least 10, 10 named)
+ok   harness_report_fires (12 FAIL, exit 1, at least 12, 12 named)
+ok   harness_exit_checks_fire (18 FAIL, exit 1, at least 17, 18 named)
 ok   harness_oracle_fires (1 FAIL, exit 1, at least 1, 1 named)
 ok   directory argument errors cleanly
 ok   diagnostics reached (40 of 42 error paths in dbginfo.c; the 2 unreached are written down with a reason each)
-ok   self_run_goes_red (against a mute tool: 135 passed, 158 failed, exit 1)
-ok   host total (4 host inputs, 116 checks)
-ok   agreement count (73 core, 44 host)
-ok   required constructs (34 of 34 reached by the fixtures built here)
-ok   core total (250 checks from inputs built here)
+ok   self_run_goes_red (against a mute tool: 139 passed, 163 failed, exit 1)
+ok   host total (4 host inputs, 120 checks)
+ok   agreement count (81 core, 48 host)
+ok   required constructs (35 of 35 reached by the fixtures built here)
+ok   ranges floor (12 address ranges over the fixtures built here)
+ok   core total (257 checks from inputs built here)
 
-plus 116 passed from inputs this machine happens to have: d64 cpp5 c5 wild
-of which 73 and 44 compare a fact against readelf; the rest read one
+plus 120 passed from inputs this machine happens to have: d64 cpp5 c5 wild
+of which 81 and 48 compare a fact against readelf; the rest read one
 tool alone, sweep for crashes, or check this file
-250 passed, 0 failed
+257 passed, 0 failed
 ```
 
-Two numbers, and which one is which matters more than either. 366 checks ran.
-250 of them come from inputs this file builds from source, and that is the
+Two numbers, and which one is which matters more than either. 377 checks ran.
+257 of them come from inputs this file builds from source, and that is the
 headline, because it is the figure a fresh clone reproduces on any machine
-with gcc. The other 116 come from four inputs that are host state: `-gdwarf64`
+with gcc. The other 120 come from four inputs that are host state: `-gdwarf64`
 needs gcc 11, `cpp5` needs g++, `c5` needs clang, and `wild` is whatever
 third-party binary with debug info the machine happens to ship. Each of the
 four prints a `SKIP` naming what went untested when it is absent, and the
-`plus` line is printed whether the host contributed 116 or 0.
+`plus` line is printed whether the host contributed 120 or 0.
 
 It used to be one number. On a machine with only gcc, the same suite printed
 `105 passed, 0 failed` against this machine's 169, measured by forcing the
@@ -358,11 +359,11 @@ arriving with the host, which is what `classv` and `zstdf` were each found
 doing.
 
 Re-measured on a fresh clone with the four conditions forced false, after the
-figures moved: `250 passed, 0 failed`, the same headline as here, with
+figures moved: `257 passed, 0 failed`, the same headline as here, with
 `host total (0 host inputs, 0 checks)`, a `plus` line reading 0, and four
 `SKIP` lines naming 64-bit DWARF, templates and `DW_AT_specification`,
 `DW_FORM_strx`/`addrx` with the `str_offsets_base` prescan, and the
-third-party producer. A clone with all four present prints the 250 and 116 in
+third-party producer. A clone with all four present prints the 257 and 120 in
 the transcript above. `core total` gates the two counters against each other against a
 literal written beside them in `t/run.sh`: deleting the line that routes a
 host input's passes into the host counter gives `FAIL core total: counted 238,
@@ -379,18 +380,18 @@ now gives `FAIL host total: 4 host inputs accounted for 4 checks, expected
 88`, measured when the host contributed 88. On a clone with no g++, no clang, no gcc 11 and no third-party binary it
 expects 0 of them and says so.
 
-A third number says what the headline is not. Of the 250 core checks, 75 put
+A third number says what the headline is not. Of the 257 core checks, 81 put
 a fact dbginfo printed beside the same fact from readelf: eleven comparisons on
 each of the six fixtures built here, plus the one `abbrevsyn` can make and the
 six the class-and-byte-order fixtures make. The
-other 175 read readelf alone (the eleven floors, `oracle_clean`, the
+other 176 read readelf alone (the eleven floors, `oracle_clean`, the
 required-construct list and the two oracle preconditions), or dbginfo
 alone (its four exit statuses and the three sweeps), or both without comparing
 a fact (the shrink-accept classification, which asks readelf whether it
 objects to the same mutant, and the nested-base pair), or neither
 (`check_count`, the two totals, this file running itself against a mute
 tool, and the diagnostic-reachability check). Every one of them can fail and several have, but none of them is an
-agreement with readelf, and `250 passed` should not be read as 250 of those.
+agreement with readelf, and `257 passed` should not be read as 257 of those.
 `sqlr` is where this question comes from: 52 of its 194 "agreements with
 SQLite" turned out never to invoke the program under test at all.
 
@@ -1189,6 +1190,45 @@ prints and what `--sections` is compared against, and overwriting it with the
 inflated size made every compressed section disagree with the oracle about
 its own size while the DWARF inside it agreed.
 
+### DW_AT_ranges, expanded, and a rule only the Go binary holds
+
+At -O2 a function's code is discontiguous and `DW_AT_ranges` replaces
+`DW_AT_low_pc`/`high_pc`, so the offset on its own says nothing about where
+the function lives. DWARF 5 keeps the list in `.debug_rnglists` as tagged
+entries; DWARF 2 to 4 keep it in `.debug_ranges` as bare address pairs
+terminated by a pair of zeros, with an all-ones first word selecting a new
+base address. Both are read here and both are compared against
+`readelf --debug-dump=Ranges`, which resolves every entry to an absolute
+address: the comparison is the multiset of (begin, end) pairs.
+
+`g5opt` and `g4opt` hold six each, one list per `DW_AT_ranges` attribute in
+both, so the comparison is exact rather than a subset. The other four
+fixtures are built at -O0 and hold none, which is why the ranges comparison
+has no floor beside it: a floor keyed on a fixture's own contents would be a
+required list read off the subject. The floor is global instead, 12 over the
+fixtures built here, and it is the only line that notices an extractor which
+has stopped matching readelf's table. Breaking that regex gives `FAIL ranges
+floor: readelf found 0 address ranges in the fixtures built here, expected
+12` with every per-fixture comparison still agreeing about nothing.
+
+Two things the self-checks caught while this went in, both worth more than the
+feature. The first version set both sides aside when dbginfo had failed to
+run, so that the comparison "would not count": that makes them equal, and a
+crashed tool then reads as agreement. `harness_exit_checks_fire` reported no
+FAIL from `ranges` against a tool that cannot run at all. And the self-check
+victim was `g5`, built at -O0, where `ranges` has nothing to compare and
+cannot be made to fail, so an assertion that was in the list could not be
+shown to fire. It is `g5opt` now.
+
+The base address is where the measurement is uncomfortable. It comes from the
+root DIE's `DW_AT_low_pc` and no fixture built here has one, because at -O2
+gcc puts `DW_AT_ranges` on the CU instead and emits `DW_RLE_base_address`
+entries rather than relying on the unit's own address. Forcing that base to 0
+leaves all six core fixtures green and fails only `wild`, the Go binary. So
+the rule is real, agreed with readelf, and covered by host state alone: a
+clone without a Go binary would not notice it being wrong. Written down here
+rather than left to the number, because the number does not move.
+
 ## Status
 
 Works, and agrees with readelf on every fact it prints.
@@ -1243,6 +1283,17 @@ What does not work.
 - DWARF expressions are not disassembled. `DW_AT_location` prints
   `9 byte block: 03 10 40 00 ...` where readelf prints `(DW_OP_addr: 4010)`.
   Honest, but less useful.
+- Of the eight `DW_RLE` range-list entry kinds, four are reached by the
+  fixtures here and verified against readelf: `end_of_list`, `offset_pair`,
+  `base_address` and `start_length`. The three indexed kinds go through
+  `.debug_addr`, which is what split DWARF produces, and `start_end` appears
+  in neither gcc's nor clang's output on this machine. Those four are decoded
+  off the DWARF 5 list and are not verified.
+- The base address a range list is read against comes from the root DIE's
+  `DW_AT_low_pc`, and no fixture built here has one: forcing that base to 0
+  leaves all six core fixtures green and fails only the Go binary. So that
+  rule is covered by host state alone, which is the defect `zstdf` was found
+  with, and it is written down here until a fixture holds it.
 - The section type and flags print as raw numbers, `type=0x8 flags=0x3`, where
   readelf prints `NOBITS` and `WA`. The comparison against `readelf -S -W`
   covers the index, the name and `sh_size` for that reason.

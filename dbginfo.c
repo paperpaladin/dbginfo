@@ -532,6 +532,7 @@ typedef struct {
 	size_t nsec;
 	/* the sections we decode; NULL when absent */
 	const Sec *info, *abbrev, *str, *line_str, *line, *str_off, *addr;
+	const Sec *rnglists, *ranges;
 } Elf;
 
 static void die(const char *fmt, ...)
@@ -782,6 +783,8 @@ static void elf_load(Elf *e, const char *path)
 	e->line = find_sec(e, ".debug_line");
 	e->str_off = find_sec(e, ".debug_str_offsets");
 	e->addr = find_sec(e, ".debug_addr");
+	e->rnglists = find_sec(e, ".debug_rnglists");
+	e->ranges = find_sec(e, ".debug_ranges");
 
 	/* SHF_COMPRESSED: the section's bytes are an Elf32_Chdr or Elf64_Chdr
 	 * followed by a zlib stream, and sh_size is the compressed length.
@@ -1000,6 +1003,12 @@ typedef struct {
 	uint64_t cu_off;	/* .debug_info offset of this CU header */
 	uint64_t str_off_base;
 	uint64_t addr_base;
+	/* The root DIE's DW_AT_low_pc, which is the base address a
+	 * DW_RLE_offset_pair or a DWARF 4 range pair is relative to until a
+	 * base-address entry replaces it. Zero when the root has none, which
+	 * is the ordinary case at -O2 where DW_AT_ranges replaces low_pc, and
+	 * is what readelf uses there too. */
+	uint64_t low_pc;
 	/* Where every DIE in this unit starts, ascending, filled in by the
 	 * prescan. A CU-relative reference whose target is not one of these
 	 * points at no DIE at all: readelf resolves such a reference eagerly
@@ -1347,6 +1356,113 @@ static const char *enum_name(uint64_t at, uint64_t val)
 	return NULL;
 }
 
+/* DW_AT_ranges, expanded. At -O2 a function's code is discontiguous and
+ * DW_AT_ranges replaces DW_AT_low_pc/high_pc, so the offset on its own says
+ * nothing about where the function lives. DWARF 5 holds the list in
+ * .debug_rnglists as tagged entries; DWARF 2 to 4 hold it in .debug_ranges as
+ * bare address pairs, terminated by a pair of zeros, with an all-ones first
+ * word selecting a new base address.
+ *
+ * Both are read relative to a base address, which starts as the root DIE's
+ * DW_AT_low_pc and is zero when the root has none. readelf does the same, and
+ * at -O2 the root usually has none because DW_AT_ranges is there instead.
+ *
+ * Four of the eight DW_RLE entry kinds are reached by the fixtures here:
+ * end_of_list, offset_pair, base_address and start_length. The three indexed
+ * kinds (base_addressx, startx_endx, startx_length) go through .debug_addr,
+ * which split DWARF is what produces, and start_end appears in neither gcc's
+ * nor clang's output here. They are decoded off the DWARF 5 list and are not
+ * verified against readelf, which the README says.
+ */
+static void print_ranges(Elf *e, const Cu *cu, uint64_t off)
+{
+	const char *why = NULL;
+	const Sec *s = (cu->version >= 5) ? e->rnglists : e->ranges;
+	if (!s) {
+		printf(" <no %s>", cu->version >= 5 ? ".debug_rnglists"
+		                                    : ".debug_ranges");
+		return;
+	}
+	Rd r = rd_at(s->data, s->size, off);
+	uint64_t base = cu->low_pc;
+	uint64_t ones = (cu->addr_size >= 8) ? UINT64_MAX
+	              : (((uint64_t)1 << (8 * cu->addr_size)) - 1);
+	for (;;) {
+		if (cu->version < 5) {
+			uint64_t a = rd_fixed(&r, cu->addr_size);
+			uint64_t b = rd_fixed(&r, cu->addr_size);
+			if (r.err) {
+				why = "ran off the end of .debug_ranges";
+				break;
+			}
+			if (a == 0 && b == 0)
+				break;
+			if (a == ones) {
+				base = b;
+				continue;
+			}
+			printf(" [0x%" PRIx64 "-0x%" PRIx64 "]", base + a,
+			       base + b);
+			continue;
+		}
+		unsigned kind = rd_u8(&r);
+		if (r.err) {
+			why = "ran off the end of .debug_rnglists";
+			break;
+		}
+		uint64_t a, b;
+		switch (kind) {
+		case 0x00:	/* DW_RLE_end_of_list */
+			goto done;
+		case 0x01:	/* DW_RLE_base_addressx */
+			if (!addrx_lookup(e, cu, rd_uleb(&r), &base, &why))
+				goto done;
+			continue;
+		case 0x02:	/* DW_RLE_startx_endx */
+			if (!addrx_lookup(e, cu, rd_uleb(&r), &a, &why) ||
+			    !addrx_lookup(e, cu, rd_uleb(&r), &b, &why))
+				goto done;
+			break;
+		case 0x03:	/* DW_RLE_startx_length */
+			if (!addrx_lookup(e, cu, rd_uleb(&r), &a, &why))
+				goto done;
+			b = a + rd_uleb(&r);
+			break;
+		case 0x04:	/* DW_RLE_offset_pair */
+			a = base + rd_uleb(&r);
+			b = base + rd_uleb(&r);
+			break;
+		case 0x05:	/* DW_RLE_base_address */
+			base = rd_fixed(&r, cu->addr_size);
+			continue;
+		case 0x06:	/* DW_RLE_start_end */
+			a = rd_fixed(&r, cu->addr_size);
+			b = rd_fixed(&r, cu->addr_size);
+			break;
+		case 0x07:	/* DW_RLE_start_length */
+			a = rd_fixed(&r, cu->addr_size);
+			b = a + rd_uleb(&r);
+			break;
+		default:
+			/* An unknown kind has no known length, so the rest of
+			 * the list is unreadable. Say which byte rather than
+			 * skipping on and printing ranges from the middle of
+			 * an entry. */
+			printf(" <unknown DW_RLE 0x%02x at 0x%" PRIx64 ">",
+			       kind, (uint64_t)r.pos - 1);
+			return;
+		}
+		if (r.err) {
+			why = "ran off the end of .debug_rnglists";
+			break;
+		}
+		printf(" [0x%" PRIx64 "-0x%" PRIx64 "]", a, b);
+	}
+done:
+	if (why)
+		printf(" <%s>", why);
+}
+
 static void print_val(const Val *v, uint64_t at)
 {
 	switch (v->kind) {
@@ -1609,6 +1725,9 @@ static int dump_cu(Elf *e, Rd *r, uint64_t cu_off)
 							cu.str_off_base = v.u;
 						else if (pa->attr[i].at == DW_AT_addr_base)
 							cu.addr_base = v.u;
+						else if (pa->attr[i].at == DW_AT_low_pc &&
+						         pa == a)
+							cu.low_pc = v.u;
 					}
 				}
 				if (pre.pos >= cu_end)
@@ -1663,6 +1782,8 @@ prescanned: ;
 			       lookup(attrs, sizeof attrs / sizeof *attrs,
 			              a->attr[i].at, ab, sizeof ab, "DW_AT"));
 			print_val(&v, a->attr[i].at);
+			if (a->attr[i].at == DW_AT_ranges && v.kind == V_U)
+				print_ranges(e, &cu, v.u);
 			putchar('\n');
 		}
 		if (a->children)
