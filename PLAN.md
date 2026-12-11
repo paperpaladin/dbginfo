@@ -910,7 +910,7 @@ Ranked, strongest first:
 
 ### Milestone 3 - inputs we reject
 
-- [ ] 32-bit and big-endian ELF
+- [x] 32-bit and big-endian ELF
       why: the only blockers are the hardcoded `Elf64_Shdr` offsets and the
       little-endian `rd_fixed`; both are parameterisable in an afternoon.
       landed: big-endian. One flag set off EI_DATA before the first
@@ -935,9 +935,23 @@ Ranked, strongest first:
       that way here and endian64bad is the input that holds the plausible
       refusal out. 40 -> 39 diagnostics, 225 -> 232 core checks, 67 -> 70
       readelf comparisons.
-      remains: 32-bit. EI_CLASS=1 is still a refusal, and the work is the
-      ELF32 header and section-header field offsets, which are a different
-      set from the byte order and want their own check.
+      then: 32-bit, in a second commit, because the ELF32 field offsets and
+      widths are a different set from the byte order. EI_CLASS picks the two
+      header offsets and one width; nothing after that depends on the class,
+      since a unit's address size comes from its own header and always did.
+      The generator grew a class argument and the loop runs six files.
+      Watched red twice: forcing is32 to 0 fails all three 32-bit files and
+      elfhdr class32 with them, and leaving the section-header field width at
+      8 fails the three 32-bit files alone, which is the narrower mistake and
+      the one a 64-bit-only suite cannot see.
+      EI_CLASS=3 goes the other way from EI_DATA=3. readelf exits 0, says
+      nothing, and reads no compilation unit from such a file, so refusing it
+      agrees with the oracle: the header layout of an undefined class is not
+      a thing to guess at. 232 -> 240 core checks, 70 -> 73 comparisons.
+      A real 32-bit input is still absent and for the relocation reason, not
+      a toolchain one: gcc -m32 -g -c works here and dbginfo reads the result,
+      but a .o is where readelf resolves DW_AT_low_pc against .text and we
+      print the 0 the file holds.
 - [ ] `SHF_COMPRESSED` sections via a bundled inflate
       why: Go and Rust binaries ship compressed debug info by default, so the
       most interesting real-world input is the one we currently refuse.

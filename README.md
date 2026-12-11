@@ -282,7 +282,8 @@ ok   usage: --help exits 0 with the text on stdout and nothing on stderr
 ok   shdrbomb oracle (readelf: the header table extends past end of file)
 ok   shdrbomb refused (by the table not fitting the file, not by a ceiling)
 ok   elfhdr oracle (readelf reads 1 compilation unit(s) from the unpatched file all ten are built from)
-ok   elfhdr class32 (exit 1, only 64-bit ELF supported; readelf reads no compilation unit either)
+ok   elfhdr class32 (exit 1, no section headers; readelf reads no compilation unit either)
+ok   elfhdr badclass (exit 1, unknown ELF class (EI_CLASS=3); readelf reads no compilation unit either)
 ok   elfhdr bigendian (exit 1, only little-endian ELF supported; readelf reads no compilation unit either)
 ok   elfhdr trunchdr (exit 1, truncated ELF header; readelf reads no compilation unit either)
 ok   elfhdr noshdr (exit 1, no section headers; readelf reads no compilation unit either)
@@ -303,27 +304,34 @@ ok   endian64be oracle (readelf reads one CU, silent on stderr)
 ok   endian64be (17 facts agree with readelf, exit 0)
 ok   endian64bad oracle (readelf reads one CU, silent on stderr)
 ok   endian64bad (17 facts agree with readelf, exit 0)
-ok   endian pair (readelf reads the same 17 facts from both byte orders)
+ok   endian64 pair (readelf reads the same 17 facts from both byte orders)
+ok   endian32le oracle (readelf reads one CU, silent on stderr)
+ok   endian32le (17 facts agree with readelf, exit 0)
+ok   endian32be oracle (readelf reads one CU, silent on stderr)
+ok   endian32be (17 facts agree with readelf, exit 0)
+ok   endian32bad oracle (readelf reads one CU, silent on stderr)
+ok   endian32bad (17 facts agree with readelf, exit 0)
+ok   endian32 pair (readelf reads the same 17 facts from both byte orders)
 ok   harness_floors_fire (14 FAIL, exit 1, at least 10, 10 named)
 ok   harness_report_fires (11 FAIL, exit 1, at least 11, 11 named)
 ok   harness_exit_checks_fire (16 FAIL, exit 1, at least 16, 16 named)
 ok   harness_oracle_fires (1 FAIL, exit 1, at least 1, 1 named)
 ok   directory argument errors cleanly
 ok   diagnostics reached (37 of 39 error paths in dbginfo.c; the 2 unreached are written down with a reason each)
-ok   self_run_goes_red (against a mute tool: 129 passed, 146 failed, exit 1)
+ok   self_run_goes_red (against a mute tool: 133 passed, 150 failed, exit 1)
 ok   host total (4 host inputs, 116 checks)
-ok   agreement count (70 core, 44 host)
+ok   agreement count (73 core, 44 host)
 ok   required constructs (34 of 34 reached by the fixtures built here)
-ok   core total (232 checks from inputs built here)
+ok   core total (240 checks from inputs built here)
 
 plus 116 passed from inputs this machine happens to have: d64 cpp5 c5 wild
-of which 70 and 44 compare a fact against readelf; the rest read one
+of which 73 and 44 compare a fact against readelf; the rest read one
 tool alone, sweep for crashes, or check this file
-232 passed, 0 failed
+240 passed, 0 failed
 ```
 
-Two numbers, and which one is which matters more than either. 348 checks ran.
-232 of them come from inputs this file builds from source, and that is the
+Two numbers, and which one is which matters more than either. 356 checks ran.
+240 of them come from inputs this file builds from source, and that is the
 headline, because it is the figure a fresh clone reproduces on any machine
 with gcc. The other 116 come from four inputs that are host state: `-gdwarf64`
 needs gcc 11, `cpp5` needs g++, `c5` needs clang, and `wild` is whatever
@@ -339,11 +347,11 @@ arriving with the host, which is what `classv` and `zstdf` were each found
 doing.
 
 Re-measured on a fresh clone with the four conditions forced false, after the
-figures moved: `232 passed, 0 failed`, the same headline as here, with
+figures moved: `240 passed, 0 failed`, the same headline as here, with
 `host total (0 host inputs, 0 checks)`, a `plus` line reading 0, and four
 `SKIP` lines naming 64-bit DWARF, templates and `DW_AT_specification`,
 `DW_FORM_strx`/`addrx` with the `str_offsets_base` prescan, and the
-third-party producer. A clone with all four present prints the 232 and 116 in
+third-party producer. A clone with all four present prints the 240 and 116 in
 the transcript above. `core total` gates the two counters against each other against a
 literal written beside them in `t/run.sh`: deleting the line that routes a
 host input's passes into the host counter gives `FAIL core total: counted 238,
@@ -360,18 +368,18 @@ now gives `FAIL host total: 4 host inputs accounted for 4 checks, expected
 88`, measured when the host contributed 88. On a clone with no g++, no clang, no gcc 11 and no third-party binary it
 expects 0 of them and says so.
 
-A third number says what the headline is not. Of the 232 core checks, 70 put
+A third number says what the headline is not. Of the 240 core checks, 73 put
 a fact dbginfo printed beside the same fact from readelf: eleven comparisons on
 each of the six fixtures built here, plus the one `abbrevsyn` can make and the
-three the byte-order fixtures make. The
-other 162 read readelf alone (the eleven floors, `oracle_clean`, the
+six the class-and-byte-order fixtures make. The
+other 167 read readelf alone (the eleven floors, `oracle_clean`, the
 required-construct list and the two oracle preconditions), or dbginfo
 alone (its four exit statuses and the three sweeps), or both without comparing
 a fact (the shrink-accept classification, which asks readelf whether it
 objects to the same mutant, and the nested-base pair), or neither
 (`check_count`, the two totals, this file running itself against a mute
 tool, and the diagnostic-reachability check). Every one of them can fail and several have, but none of them is an
-agreement with readelf, and `232 passed` should not be read as 232 of those.
+agreement with readelf, and `240 passed` should not be read as 240 of those.
 `sqlr` is where this question comes from: 52 of its 194 "agreements with
 SQLite" turned out never to invoke the program under test at all.
 
@@ -782,12 +790,12 @@ Eight of them were header refusals, and no input in the suite had ever had a
 wrong ELF header: the corruption sweeps only touch the `.debug_*` sections and
 the truncation sweep cuts the file off at the end, so `e_ident`, `e_shoff`,
 `e_shentsize` and a section header's own `sh_size` and `sh_flags` were correct
-in every one of the roughly 3800 mutants. Eight copies of `tiny` with a few
-bytes patched reach all eight: a 32-bit `e_ident`, an `EI_DATA` of 2 over
-little-endian bytes, a file that stops inside the 64-byte header, `e_shoff`
-zeroed, `e_shentsize` set to 32, extended numbering pointing 8 bytes from the
-end of the file, and `.debug_info` with `SHF_COMPRESSED` set and with a
-`sh_size` twice the length of the file.
+in every one of the roughly 3800 mutants. Nine copies of `tiny` with a few
+bytes patched reach all nine: an `EI_CLASS` of 1 and of 3, an `EI_DATA` of 2
+over little-endian bytes, a file that stops inside the 64-byte header,
+`e_shoff` zeroed, `e_shentsize` set to 32, extended numbering pointing 8 bytes
+from the end of the file, and `.debug_info` with `SHF_COMPRESSED` set and with
+a `sh_size` twice the length of the file.
 
 The claim for each has two halves: we answer for that field rather than for
 something else, and readelf reads no compilation unit out of the same file.
@@ -1064,7 +1072,7 @@ sweeps cannot do because `--all` lets the info dump object first, gives
 "section not zero terminated" from readelf and a refusal from us. And
 `print_val` names an enumerated value in both of the arms that can carry one.
 
-### Big-endian, with no cross compiler in the suite
+### 32-bit and big-endian, with no cross compiler in the suite
 
 Every other fixture here is little-endian, because gcc on this machine emits
 nothing else, and `EI_DATA != 1` used to be a refusal. So `rd_fixed` had one
@@ -1082,20 +1090,36 @@ us against readelf's 0x8 on any unlinked object, which is a disagreement about
 relocations rather than about byte order.
 
 `t/run.sh` writes the fixture instead. One DWARF 5 compilation unit is
-described once and emitted twice, little-endian and big-endian, reaching a
-2-byte `data2`, a 4-byte `strp` and `ref4`, and an 8-byte `DW_FORM_addr`.
-`data1` and the LEB128 codes read the same either way round and prove nothing,
-so the fixture carries values whose bytes differ: `DW_AT_low_pc` is
-0x1122334455667788 and `DW_AT_decl_line` is 4660.
+described once and emitted six times, as ELFCLASS32 and ELFCLASS64 in each of
+three `EI_DATA` values, reaching a 2-byte `data2`, a 4-byte `strp` and `ref4`,
+and a `DW_FORM_addr` of the class's width. `data1` and the LEB128 codes read
+the same either way round and prove nothing, so the fixture carries values
+whose bytes differ: `DW_AT_low_pc` is 0x1122334455667788 for 64-bit and
+0x11223344 for 32-bit, and `DW_AT_decl_line` is 4660.
 
-Three checks per file and a third one over the pair, because two halves that
-each agree with readelf can still be agreeing about different units: readelf
-has to read the same 17 facts out of both files. Watched red both ways.
+Two checks per file and one more over each class's pair, because two halves
+that each agree with readelf can still be agreeing about different units:
+readelf has to read the same 17 facts out of both byte orders. Watched red
+both ways.
 Making `rd_fixed` ignore the byte order gives `FAIL endian64be: dbginfo exited
 1` and, separately, `FAIL elfhdr bigendian: exit 0, expected 1`. Making the
 generator write little-endian bytes under both headers gives `FAIL endian64be
-oracle: readelf exited 0 with 191 bytes on stderr` and `FAIL endian pair:
-readelf reads different DWARF out of the two fixtures`.
+oracle: readelf exited 0 with 191 bytes on stderr` and `FAIL endian64 pair:
+readelf reads different DWARF out of the two fixtures`. On the class side,
+forcing `is32` to 0 fails all three 32-bit files and `elfhdr class32` with it,
+and leaving the section header field width at 8 fails the three 32-bit files
+alone, which is the narrower of the two mistakes and the one a 64-bit-only
+suite could not see.
+
+`EI_CLASS=3` goes the other way from `EI_DATA=3`: readelf exits 0, says
+nothing, and reads no compilation unit, so refusing it agrees with the oracle
+rather than contradicting it. The header layout of an undefined class is not
+something to guess at.
+
+A 32-bit input from a real compiler is not in the suite, for the same
+relocation reason. `gcc -m32 -g -c` works on this machine and `dbginfo --info`
+reads the result, but it is a `.o`, so readelf resolves its `DW_AT_low_pc`
+against `.text` and we print the 0 that is in the file.
 
 The third file in that set is the opposite of a refusal. `EI_DATA=3` is a
 value the gABI does not define, and readelf reads such a file as
@@ -1152,10 +1176,10 @@ What does not work.
   follow `.gnu_debuglink` either. readelf does both, so this is the one case
   where it prints facts we cannot, and the one case excluded from the test
   matrix for that reason.
-- 32-bit ELF is rejected at `EI_CLASS`. The blocker is the hardcoded
-  `Elf64_Ehdr` and `Elf64_Shdr` field offsets. Big-endian ELF is read: one
-  byte order flag, set off `EI_DATA` before the first multi-byte read, governs
-  the ELF header and the DWARF sections alike.
+- 32-bit and big-endian ELF are both read. `EI_CLASS` picks the ELF and
+  section header field offsets and widths, `EI_DATA` sets one byte order flag
+  before the first multi-byte read, and nothing after that depends on either:
+  a unit's address size comes from its own header and always did.
 - DWARF expressions are not disassembled. `DW_AT_location` prints
   `9 byte block: 03 10 40 00 ...` where readelf prints `(DW_OP_addr: 4010)`.
   Honest, but less useful.

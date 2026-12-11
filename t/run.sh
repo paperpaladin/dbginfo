@@ -52,7 +52,7 @@ host_now=0        # set while a host-dependent input is being checked
 # mute tool, plus the host and agreement totals, plus this check itself. If a host input's passes ever leak
 # into the core counter, or a check is added to a core fixture without the
 # arithmetic being redone, this goes red.
-core_expected=232
+core_expected=240
 ok()   { if [ "$host_now" -eq 1 ]; then hpass=$((hpass+1)); else pass=$((pass+1)); fi
          printf 'ok   %s\n' "$*"; }
 bad()  { fail=$((fail+1))
@@ -2009,11 +2009,12 @@ else
 fi
 
 # ------------------------------------- malformed ELF headers, hand-built
-# Ten diagnostics the reachability check found unreached are answered here.
-# Eight are header refusals: no fixture in this file is a 32-bit ELF, one whose
-# header fields are read in the wrong byte order, one that stops inside the ELF
-# header, one with no section headers, or one whose .debug_info is compressed
-# or claims more bytes than the file holds. The corruption sweeps only ever touch the
+# Eleven diagnostics the reachability check found unreached are answered here.
+# Nine are header refusals: no fixture in this file has an EI_CLASS neither of
+# the two defined values, or header fields read at the wrong offsets or in the
+# wrong byte order, or stops inside the ELF header, or has no section headers,
+# or has a .debug_info that is compressed or claims more bytes than the file
+# holds. The corruption sweeps only ever touch the
 # .debug_* sections, and the truncation sweep cuts the file off at the end, so
 # the header fields themselves were never wrong in any input. The other two
 # are a reserved unit length in each of the two sections that hold units.
@@ -2021,7 +2022,7 @@ fi
 # Each one is tiny with a few bytes patched. The claim is in two halves: we
 # refuse with the message for that field rather than for something else, and
 # readelf gets no compilation unit out of the same file. readelf is silent on
-# stderr for one of the eight (e_shoff zeroed, where it simply reports no
+# stderr for one of the nine (e_shoff zeroed, where it simply reports no
 # sections), so "readelf objects" is not the uniform test and "readelf reads no
 # CU" is.
 mkdir -p "$work/elfmut"
@@ -2050,7 +2051,12 @@ def write(n, f):
     open(out + '/' + n, 'wb').write(bytes(b))
 
 
+# A 64-bit file relabelled as 32-bit. Not a refusal on EI_CLASS any more:
+# e_shoff is read from 0x20, which in a 64-bit header is e_phoff and is 0 in a
+# relocatable object, so the file declares no section headers. readelf makes
+# nothing of it either.
 write('class32', lambda b: b.__setitem__(4, 1))        # EI_CLASS = ELFCLASS32
+write('badclass', lambda b: b.__setitem__(4, 3))       # EI_CLASS, neither
 # EI_DATA = ELFDATA2MSB on a file whose bytes are little-endian. Big-endian is
 # read now, so this is no longer a refusal on EI_DATA: every multi-byte field
 # in the header comes out byte-swapped and e_shoff lands past the end of the
@@ -2104,7 +2110,8 @@ unpatched file all ten are built from)"
 		    "the wrong reason"
 	fi
 	for spec in \
-	  "class32 1 only 64-bit ELF supported" \
+	  "class32 1 no section headers" \
+	  "badclass 1 unknown ELF class (EI_CLASS=3)" \
 	  "bigendian 1 does not fit in a" \
 	  "trunchdr 1 truncated ELF header" \
 	  "noshdr 1 no section headers" \
@@ -2167,7 +2174,7 @@ $mdump objects too)"
 		fi
 	done
 else
-	bad "elfhdr: could not build the ten patched ELF files"
+	bad "elfhdr: could not build the eleven patched ELF files"
 fi
 
 # The nested unit-level attribute, against readelf. Two checks, because the
@@ -2265,19 +2272,21 @@ fi
 cat > "$work/endian.py" <<'ENPY'
 import struct, sys
 
-out, order = sys.argv[1], sys.argv[2]
+out, cls, order = sys.argv[1], int(sys.argv[2]), sys.argv[3]
 # "bad" is little-endian bytes under an EI_DATA the gABI does not define.
 # readelf reads such a file as little-endian, silently, exiting 0, so it is
 # here to hold a refusal out rather than to provoke one.
 E = '>' if order == 'be' else '<'
 EI_DATA = {'le': 1, 'be': 2, 'bad': 3}[order]
-LOW_PC = 0x1122334455667788
+ASZ = 4 if cls == 32 else 8
+LOW_PC = 0x11223344 if ASZ == 4 else 0x1122334455667788
 
 
 def u8(v):  return struct.pack('B', v)
 def u16(v): return struct.pack(E + 'H', v)
 def u32(v): return struct.pack(E + 'I', v)
 def u64(v): return struct.pack(E + 'Q', v)
+def word(v): return u32(v) if ASZ == 4 else u64(v)
 
 
 def uleb(v):
@@ -2316,12 +2325,12 @@ abbrev += uleb(0)
 # size of the variable DIE, so the body is laid out rather than guessed at.
 hdr_len = 4 + 2 + 1 + 1 + 4      # length, version, unit_type, addr_size, abbrev
 cu = uleb(1) + u32(stroff['dbginfo endian fixture']) \
-     + u32(stroff['endian.c']) + u16(29) + u64(LOW_PC)
+     + u32(stroff['endian.c']) + u16(29) + word(LOW_PC)
 base_at = hdr_len + len(cu) + len(uleb(2) + u32(0) + u16(0) + u32(0))
 cu += uleb(2) + u32(stroff['subject']) + u16(4660) + u32(base_at)
-cu += uleb(3) + u32(stroff['long int']) + u8(8) + u8(0x05)   # DW_ATE_signed
+cu += uleb(3) + u32(stroff['long int']) + u8(ASZ) + u8(0x05)  # DW_ATE_signed
 cu += uleb(0)
-body = u16(5) + u8(1) + u8(8) + u32(0) + cu
+body = u16(5) + u8(1) + u8(ASZ) + u32(0) + cu
 info = u32(len(body)) + body
 
 SECS = [('', 0, b''), ('.debug_abbrev', 1, abbrev), ('.debug_info', 1, info),
@@ -2332,7 +2341,9 @@ for n, _, _ in SECS:
     shstr += n.encode() + b'\0'
 SECS[4] = ('.shstrtab', 3, shstr)
 
-pos, placed = 64, []
+EHSIZE = 52 if cls == 32 else 64
+SHENTSIZE = 40 if cls == 32 else 64
+pos, placed = EHSIZE, []
 for n, t, data in SECS:
     placed.append((n, t, 0 if not n else pos, data))
     if n:
@@ -2340,23 +2351,25 @@ for n, t, data in SECS:
 shoff = (pos + 7) & ~7
 
 d = bytearray()
-d += b'\x7fELF' + u8(2) + u8(EI_DATA) + u8(1) + b'\0' * 9
-# ET_REL, and a machine of this byte order (x86-64 or S/390) so that readelf's
-# own header dump is self-consistent and the file is not a thing no linker
-# would ever produce.
-d += u16(1) + u16(22 if order == 'be' else 62) + u32(1)
-d += u64(0) + u64(0) + u64(shoff) + u32(0)
-d += u16(64) + u16(56) + u16(0) + u16(64) + u16(len(SECS)) + u16(4)
-assert len(d) == 64, len(d)
+d += b'\x7fELF' + u8(1 if cls == 32 else 2) + u8(EI_DATA) + u8(1) + b'\0' * 9
+# ET_REL, and a machine that really is this class and byte order, so that
+# readelf's own header dump is self-consistent and the file is not a thing no
+# linker would ever produce: i386, x86-64, PowerPC, S/390.
+MACH = {(32, 'le'): 3, (64, 'le'): 62, (32, 'be'): 20, (64, 'be'): 22}
+d += u16(1) + u16(MACH[(cls, 'be' if order == 'be' else 'le')]) + u32(1)
+d += word(0) + word(0) + word(shoff) + u32(0)
+d += u16(EHSIZE) + u16(32 if cls == 32 else 56) + u16(0) + u16(SHENTSIZE) \
+     + u16(len(SECS)) + u16(4)
+assert len(d) == EHSIZE, len(d)
 for n, t, off, data in placed:
     if n:
         d += data
 d += b'\0' * (shoff - len(d))
 for n, t, off, data in placed:
-    h = u32(shname[n]) + u32(t) + u64(0) + u64(0)
-    h += u64(off) + u64(len(data) if n else 0)
-    h += u32(0) + u32(0) + u64(1) + u64(0)
-    assert len(h) == 64, len(h)
+    h = u32(shname[n]) + u32(t) + word(0) + word(0)
+    h += word(off) + word(len(data) if n else 0)
+    h += u32(0) + u32(0) + word(1) + word(0)
+    assert len(h) == SHENTSIZE, len(h)
     d += h
 open(out, 'wb').write(bytes(d))
 ENPY
@@ -2438,53 +2451,57 @@ if len(a) != 17:
 print('%d facts' % len(a))
 ENCPY
 
-for eo in le be bad; do
-	python3 "$work/endian.py" "$work/endian64$eo" "$eo" || {
-		bad "endian64$eo: the generator did not write the fixture"
+for ec in 64 32; do
+    for eo in le be bad; do
+	ef="endian$ec$eo"
+	python3 "$work/endian.py" "$work/$ef" "$ec" "$eo" || {
+		bad "$ef: the generator did not write the fixture"
 		continue
 	}
-	readelf --debug-dump=info "$work/endian64$eo" \
-		>"$work/endian64$eo.re" 2>"$work/endian64$eo.err"
+	readelf --debug-dump=info "$work/$ef" \
+		>"$work/$ef.re" 2>"$work/$ef.err"
 	erc=$?
-	ecu=$(grep -c 'Compilation Unit @' "$work/endian64$eo.re")
-	if [ "$erc" -ne 0 ] || [ -s "$work/endian64$eo.err" ]; then
-		bad "endian64$eo oracle: readelf exited $erc with" \
-		    "$(wc -c < "$work/endian64$eo.err") bytes on stderr, so" \
-		    "the fixture is malformed rather than merely big-endian"
+	ecu=$(grep -c 'Compilation Unit @' "$work/$ef.re")
+	if [ "$erc" -ne 0 ] || [ -s "$work/$ef.err" ]; then
+		bad "$ef oracle: readelf exited $erc with" \
+		    "$(wc -c < "$work/$ef.err") bytes on stderr, so the" \
+		    "fixture is malformed rather than merely of this class" \
+		    "and byte order"
 		continue
 	elif [ "$ecu" -ne 1 ]; then
-		bad "endian64$eo oracle: readelf read $ecu compilation units," \
+		bad "$ef oracle: readelf read $ecu compilation units," \
 		    "expected 1"
 		continue
 	else
-		ok "endian64$eo oracle (readelf reads one CU, silent on stderr)"
+		ok "$ef oracle (readelf reads one CU, silent on stderr)"
 	fi
-	"$DD" --info "$work/endian64$eo" >"$work/endian64$eo.mine" 2>>"$diag"
+	"$DD" --info "$work/$ef" >"$work/$ef.mine" 2>>"$diag"
 	emrc=$?
-	ediff=$(python3 "$work/endiancmp.py" "$work/endian64$eo.re" \
-		"$work/endian64$eo.mine" readelf ours 2>&1)
+	ediff=$(python3 "$work/endiancmp.py" "$work/$ef.re" \
+		"$work/$ef.mine" readelf ours 2>&1)
 	if [ "$emrc" -ne 0 ]; then
-		bad "endian64$eo: dbginfo exited $emrc"
+		bad "$ef: dbginfo exited $emrc"
 	elif [ -n "${ediff##*facts}" ] || [ -z "$ediff" ]; then
-		bad "endian64$eo: $ediff"
+		bad "$ef: $ediff"
 	else
 		agree=$((agree + 1))
-		ok "endian64$eo ($ediff agree with readelf, exit 0)"
+		ok "$ef ($ediff agree with readelf, exit 0)"
 	fi
-done
-# Without this the two halves above could each agree with readelf about a
-# different unit, which is what a generator writing little-endian bytes under
-# a big-endian ELF header would produce.
-epair=$(python3 "$work/endiancmp.py" "$work/endian64le.re" \
-	"$work/endian64be.re" readelf readelf 2>&1)
-if [ -n "${epair##*facts}" ] || [ -z "$epair" ]; then
-	bad "endian pair: readelf reads different DWARF out of the two" \
+    done
+    # Without this the two halves above could each agree with readelf about a
+    # different unit, which is what a generator writing little-endian bytes
+    # under a big-endian ELF header would produce.
+    epair=$(python3 "$work/endiancmp.py" "$work/endian${ec}le.re" \
+	"$work/endian${ec}be.re" readelf readelf 2>&1)
+    if [ -n "${epair##*facts}" ] || [ -z "$epair" ]; then
+	bad "endian$ec pair: readelf reads different DWARF out of the two" \
 	    "fixtures, so they are not the same unit in two byte orders:" \
 	    "$epair"
-else
-	ok "endian pair (readelf reads the same $epair from both byte orders)"
-fi
-
+    else
+	ok "endian$ec pair (readelf reads the same $epair from both byte" \
+	   "orders)"
+    fi
+done
 # --------------------------------------------- the harness's own assertions
 # Every green line above is a claim that an assertion ran and agreed. Nothing
 # in the file could tell that apart from an assertion that no longer fires at
@@ -2620,7 +2637,7 @@ EXPECTED_UNREACHED = {
     # be a fixture about malloc rather than about DWARF.
     "dbginfo: out of memory": "no input exhausts malloc",
     "dbginfo: %s: file too large": "needs a file above half of size_t",
-    # Everything else this list used to hold has an input now: eight patched
+    # Everything else this list used to hold has an input now: nine patched
     # ELF headers, two reserved unit lengths, a LEB128 continuation byte at the
     # end of .debug_info, three usage errors, and five refusals that were
     # deleted because no input could reach them.
@@ -2811,11 +2828,11 @@ fi
 #
 # The host side is 9 per input rather than a literal, because all four host
 # inputs are real binaries and a clone has none of them.
-if [ "$agree" -eq 70 ] && [ "$hagree" -eq "$((nhost * 11))" ]; then
+if [ "$agree" -eq 73 ] && [ "$hagree" -eq "$((nhost * 11))" ]; then
 	ok "agreement count ($agree core, $hagree host)"
 else
 	bad "agreement count: $agree core and $hagree host checks compared a" \
-	    "fact against readelf, expected 70 and $((nhost * 11))"
+	    "fact against readelf, expected 73 and $((nhost * 11))"
 fi
 
 # Gate the two counters against each other. The literal above is the number

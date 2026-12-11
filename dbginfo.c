@@ -659,10 +659,16 @@ static void elf_load(Elf *e, const char *path)
 		die("%s: too short to be an ELF file", path);
 	if (memcmp(id, "\177ELF", 4) != 0)
 		die("%s: not an ELF file (bad magic)", path);
-	/* shortcut: ELFCLASS64 only. 32-bit ELF needs a second set of header
-	 * offsets; upgrade path is to parameterise the shdr offsets below. */
-	if (id[4] != 2)
-		die("%s: only 64-bit ELF supported (EI_CLASS=%u)", path, id[4]);
+	/* EI_CLASS picks the widths and offsets of the ELF header and of every
+	 * section header: 4-byte offsets and sizes in a 52-byte header and
+	 * 40-byte section headers, against 8-byte ones in 64 and 64. Nothing
+	 * below this depends on the class except through `w` and the two
+	 * offsets taken from it, because the DWARF itself carries its own
+	 * address size in each unit header and always did. */
+	if (id[4] != 1 && id[4] != 2)
+		die("%s: unknown ELF class (EI_CLASS=%u)", path, id[4]);
+	int is32 = (id[4] == 1);
+	unsigned w = is32 ? 4 : 8;	/* Elf32_Off / Elf64_Off, and Addr, and Xword */
 	/* EI_DATA decides the byte order of everything that follows, the ELF
 	 * header and the DWARF sections alike, so it is set before the first
 	 * multi-byte read. A big-endian object's DWARF is big-endian too:
@@ -675,9 +681,11 @@ static void elf_load(Elf *e, const char *path)
 	 * authority against the oracle's, which is the false-reject shape. */
 	g_be = (id[5] == 2);
 
-	r.pos = 0x28;
-	uint64_t shoff = rd_u64(&r);
-	r.pos = 0x3a;
+	/* e_shoff sits after e_entry and e_phoff, which are one word each, and
+	 * e_shentsize after e_flags, e_ehsize, e_phentsize and e_phnum. */
+	r.pos = is32 ? 0x20 : 0x28;
+	uint64_t shoff = rd_fixed(&r, w);
+	r.pos = is32 ? 0x2e : 0x3a;
 	uint16_t shentsize = rd_u16(&r);
 	uint64_t shnum = rd_u16(&r);
 	uint64_t shstrndx = rd_u16(&r);
@@ -685,16 +693,16 @@ static void elf_load(Elf *e, const char *path)
 		die("%s: truncated ELF header", path);
 	if (shoff == 0 || shnum == 0)
 		die("%s: no section headers", path);
-	if (shentsize < 64)
+	if (shentsize < (is32 ? 40 : 64))
 		die("%s: implausible e_shentsize %u", path, shentsize);
 
 	/* Extended numbering: when the real counts exceed 16 bits they live in
 	 * section header 0 (ELF gABI). Rare, but cheap to honour. */
 	Rd s0 = rd_at(e->file, e->flen, shoff);
 	if (shnum == 0xffff || shstrndx == 0xffff) {
-		s0.pos = shoff + 0x20;
-		uint64_t real_n = rd_u64(&s0);
-		s0.pos = shoff + 0x28;
+		s0.pos = shoff + (is32 ? 20 : 0x20);	/* sh_size */
+		uint64_t real_n = rd_fixed(&s0, w);
+		s0.pos = shoff + (is32 ? 24 : 0x28);	/* sh_link */
 		uint32_t real_link = rd_u32(&s0);
 		if (s0.err)
 			die("%s: truncated section header 0", path);
@@ -722,14 +730,15 @@ static void elf_load(Elf *e, const char *path)
 		Rd h = rd_at(e->file, e->flen, shoff + i * shentsize);
 		uint32_t nameoff = rd_u32(&h);
 		uint32_t type = rd_u32(&h);
-		uint64_t flags = rd_u64(&h);
-		(void)rd_u64(&h);	/* sh_addr */
-		uint64_t off = rd_u64(&h);
-		uint64_t size = rd_u64(&h);
+		uint64_t flags = rd_fixed(&h, w);
+		(void)rd_fixed(&h, w);	/* sh_addr */
+		uint64_t off = rd_fixed(&h, w);
+		uint64_t size = rd_fixed(&h, w);
 		/* No per-header truncation check. The bound above requires
 		 * shnum * shentsize to fit between shoff and the end of the
 		 * file, and shentsize is at least 64 while a header read takes
-		 * 0x30 bytes, so every one of these reads is inside the file
+		 * 0x30 bytes, or at least 40 against 24 for a 32-bit one, so
+		 * every one of these reads is inside the file
 		 * by construction. The refusal that used to sit here could not
 		 * fire at any input, measured with abort() in its place. */
 		e->sec[i].type = type;
