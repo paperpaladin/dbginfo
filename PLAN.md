@@ -913,6 +913,31 @@ Ranked, strongest first:
 - [ ] 32-bit and big-endian ELF
       why: the only blockers are the hardcoded `Elf64_Shdr` offsets and the
       little-endian `rd_fixed`; both are parameterisable in an afternoon.
+      landed: big-endian. One flag set off EI_DATA before the first
+      multi-byte read governs rd_fixed, so the ELF header and the DWARF
+      sections are swapped together or not at all. A file-scope global rather
+      than a field on Rd: one file is read per invocation and rd_at has
+      thirty-odd call sites.
+      The item read as blocked on a cross toolchain and was not.
+      clang --target=s390x-linux-gnu -c compiles a big-endian object here with
+      nothing downloaded, and apt-get download binutils-s390x-linux-gnu plus
+      libbinutils, unpacked with dpkg-deb -x, gives a working cross ld for
+      1.8 MB and no root. Both were measured and neither is used: readelf
+      applies relocations when dumping a relocatable object's debug sections
+      and we do not, so an unlinked .o disagrees on DW_AT_str_offsets_base
+      (ours 0, readelf's 0x8) whatever its byte order. The suite writes the
+      fixture instead, one DWARF 5 unit described once and emitted in both
+      byte orders, 17 facts compared against readelf on each plus the pair
+      compared against each other. Watched red by making rd_fixed ignore the
+      order and by making the generator write one byte order twice.
+      A refusal removed rather than added: readelf reads EI_DATA=3 as
+      little-endian, silently, exiting 0, so anything but ELFDATA2MSB is read
+      that way here and endian64bad is the input that holds the plausible
+      refusal out. 40 -> 39 diagnostics, 225 -> 232 core checks, 67 -> 70
+      readelf comparisons.
+      remains: 32-bit. EI_CLASS=1 is still a refusal, and the work is the
+      ELF32 header and section-header field offsets, which are a different
+      set from the byte order and want their own check.
 - [ ] `SHF_COMPRESSED` sections via a bundled inflate
       why: Go and Rust binaries ship compressed debug info by default, so the
       most interesting real-world input is the one we currently refuse.

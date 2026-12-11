@@ -297,26 +297,33 @@ ok   basesyn oracle (readelf warns about the duplicate base and resolves 3 index
 ok   basesyn names (beta beta beta , both tools exit 0)
 ok   refsyn oracle (readelf reads both ref_addr values: <0x27> <0x7fffffff> )
 ok   refsyn refs (<0x27> <0x7fffffff>  both tools, exit 0 each)
+ok   endian64le oracle (readelf reads one CU, silent on stderr)
+ok   endian64le (17 facts agree with readelf, exit 0)
+ok   endian64be oracle (readelf reads one CU, silent on stderr)
+ok   endian64be (17 facts agree with readelf, exit 0)
+ok   endian64bad oracle (readelf reads one CU, silent on stderr)
+ok   endian64bad (17 facts agree with readelf, exit 0)
+ok   endian pair (readelf reads the same 17 facts from both byte orders)
 ok   harness_floors_fire (14 FAIL, exit 1, at least 10, 10 named)
 ok   harness_report_fires (11 FAIL, exit 1, at least 11, 11 named)
 ok   harness_exit_checks_fire (16 FAIL, exit 1, at least 16, 16 named)
 ok   harness_oracle_fires (1 FAIL, exit 1, at least 1, 1 named)
 ok   directory argument errors cleanly
-ok   diagnostics reached (38 of 40 error paths in dbginfo.c; the 2 unreached are written down with a reason each)
-ok   self_run_goes_red (against a mute tool: 126 passed, 142 failed, exit 1)
+ok   diagnostics reached (37 of 39 error paths in dbginfo.c; the 2 unreached are written down with a reason each)
+ok   self_run_goes_red (against a mute tool: 129 passed, 146 failed, exit 1)
 ok   host total (4 host inputs, 116 checks)
-ok   agreement count (67 core, 44 host)
+ok   agreement count (70 core, 44 host)
 ok   required constructs (34 of 34 reached by the fixtures built here)
-ok   core total (225 checks from inputs built here)
+ok   core total (232 checks from inputs built here)
 
 plus 116 passed from inputs this machine happens to have: d64 cpp5 c5 wild
-of which 67 and 44 compare a fact against readelf; the rest read one
+of which 70 and 44 compare a fact against readelf; the rest read one
 tool alone, sweep for crashes, or check this file
-225 passed, 0 failed
+232 passed, 0 failed
 ```
 
-Two numbers, and which one is which matters more than either. 341 checks ran.
-225 of them come from inputs this file builds from source, and that is the
+Two numbers, and which one is which matters more than either. 348 checks ran.
+232 of them come from inputs this file builds from source, and that is the
 headline, because it is the figure a fresh clone reproduces on any machine
 with gcc. The other 116 come from four inputs that are host state: `-gdwarf64`
 needs gcc 11, `cpp5` needs g++, `c5` needs clang, and `wild` is whatever
@@ -332,11 +339,11 @@ arriving with the host, which is what `classv` and `zstdf` were each found
 doing.
 
 Re-measured on a fresh clone with the four conditions forced false, after the
-figures moved: `225 passed, 0 failed`, the same headline as here, with
+figures moved: `232 passed, 0 failed`, the same headline as here, with
 `host total (0 host inputs, 0 checks)`, a `plus` line reading 0, and four
 `SKIP` lines naming 64-bit DWARF, templates and `DW_AT_specification`,
 `DW_FORM_strx`/`addrx` with the `str_offsets_base` prescan, and the
-third-party producer. A clone with all four present prints the 225 and 116 in
+third-party producer. A clone with all four present prints the 232 and 116 in
 the transcript above. `core total` gates the two counters against each other against a
 literal written beside them in `t/run.sh`: deleting the line that routes a
 host input's passes into the host counter gives `FAIL core total: counted 238,
@@ -353,17 +360,18 @@ now gives `FAIL host total: 4 host inputs accounted for 4 checks, expected
 88`, measured when the host contributed 88. On a clone with no g++, no clang, no gcc 11 and no third-party binary it
 expects 0 of them and says so.
 
-A third number says what the headline is not. Of the 225 core checks, 67 put
+A third number says what the headline is not. Of the 232 core checks, 70 put
 a fact dbginfo printed beside the same fact from readelf: eleven comparisons on
-each of the six fixtures built here, plus the one `abbrevsyn` can make. The
-other 158 read readelf alone (the eleven floors, `oracle_clean`, the
+each of the six fixtures built here, plus the one `abbrevsyn` can make and the
+three the byte-order fixtures make. The
+other 162 read readelf alone (the eleven floors, `oracle_clean`, the
 required-construct list and the two oracle preconditions), or dbginfo
 alone (its four exit statuses and the three sweeps), or both without comparing
 a fact (the shrink-accept classification, which asks readelf whether it
 objects to the same mutant, and the nested-base pair), or neither
 (`check_count`, the two totals, this file running itself against a mute
 tool, and the diagnostic-reachability check). Every one of them can fail and several have, but none of them is an
-agreement with readelf, and `225 passed` should not be read as 225 of those.
+agreement with readelf, and `232 passed` should not be read as 232 of those.
 `sqlr` is where this question comes from: 52 of its 194 "agreements with
 SQLite" turned out never to invoke the program under test at all.
 
@@ -775,20 +783,21 @@ wrong ELF header: the corruption sweeps only touch the `.debug_*` sections and
 the truncation sweep cuts the file off at the end, so `e_ident`, `e_shoff`,
 `e_shentsize` and a section header's own `sh_size` and `sh_flags` were correct
 in every one of the roughly 3800 mutants. Eight copies of `tiny` with a few
-bytes patched reach all eight: a 32-bit and a big-endian `e_ident`, a file
-that stops inside the 64-byte header, `e_shoff` zeroed, `e_shentsize` set to
-32, extended numbering pointing 8 bytes from the end of the file, and
-`.debug_info` with `SHF_COMPRESSED` set and with a `sh_size` twice the length
-of the file.
+bytes patched reach all eight: a 32-bit `e_ident`, an `EI_DATA` of 2 over
+little-endian bytes, a file that stops inside the 64-byte header, `e_shoff`
+zeroed, `e_shentsize` set to 32, extended numbering pointing 8 bytes from the
+end of the file, and `.debug_info` with `SHF_COMPRESSED` set and with a
+`sh_size` twice the length of the file.
 
 The claim for each has two halves: we answer for that field rather than for
 something else, and readelf reads no compilation unit out of the same file.
 "readelf objects" is not the uniform test, because for `e_shoff` zeroed
 readelf exits 0 and reports no sections without a word on stderr. Measured by
-mutation: deleting the `EI_DATA` check leaves a big-endian file parsing as
-little-endian and exiting 0, `FAIL elfhdr bigendian: exit 0, expected 1`, and
-dropping the flag that marks a section as extending past the end of the file
-gives `FAIL elfhdr bigsize: answered for another reason`.
+mutation: making `rd_fixed` ignore the file's byte order leaves the
+`bigendian` fixture read as little-endian and accepted, `FAIL elfhdr
+bigendian: exit 0, expected 1`, and dropping the flag that marks a section as
+extending past the end of the file gives `FAIL elfhdr bigsize: answered for
+another reason`.
 
 Two more came from a reserved unit length, 0xfffffff0, written over the first
 four bytes of `.debug_info` in one fixture and of `.debug_line` in the other.
@@ -1055,6 +1064,47 @@ sweeps cannot do because `--all` lets the info dump object first, gives
 "section not zero terminated" from readelf and a refusal from us. And
 `print_val` names an enumerated value in both of the arms that can carry one.
 
+### Big-endian, with no cross compiler in the suite
+
+Every other fixture here is little-endian, because gcc on this machine emits
+nothing else, and `EI_DATA != 1` used to be a refusal. So `rd_fixed` had one
+byte order and no input could say whether that was a decision or an
+assumption, which is why the item read as blocked on a toolchain.
+
+It is not blocked on one. `clang --target=s390x-linux-gnu -c` compiles a
+big-endian object here with nothing downloaded, and `apt-get download
+binutils-s390x-linux-gnu libbinutils` plus `dpkg-deb -x` into a scratch
+directory gives a working `s390x-linux-gnu-ld` for 1.8 MB and no root,
+measured. Neither is used by the suite. A `.o` is the wrong fixture for this
+comparison anyway: readelf applies relocations when it dumps a relocatable
+object's debug sections and we do not, so `DW_AT_str_offsets_base` reads 0 for
+us against readelf's 0x8 on any unlinked object, which is a disagreement about
+relocations rather than about byte order.
+
+`t/run.sh` writes the fixture instead. One DWARF 5 compilation unit is
+described once and emitted twice, little-endian and big-endian, reaching a
+2-byte `data2`, a 4-byte `strp` and `ref4`, and an 8-byte `DW_FORM_addr`.
+`data1` and the LEB128 codes read the same either way round and prove nothing,
+so the fixture carries values whose bytes differ: `DW_AT_low_pc` is
+0x1122334455667788 and `DW_AT_decl_line` is 4660.
+
+Three checks per file and a third one over the pair, because two halves that
+each agree with readelf can still be agreeing about different units: readelf
+has to read the same 17 facts out of both files. Watched red both ways.
+Making `rd_fixed` ignore the byte order gives `FAIL endian64be: dbginfo exited
+1` and, separately, `FAIL elfhdr bigendian: exit 0, expected 1`. Making the
+generator write little-endian bytes under both headers gives `FAIL endian64be
+oracle: readelf exited 0 with 191 bytes on stderr` and `FAIL endian pair:
+readelf reads different DWARF out of the two fixtures`.
+
+The third file in that set is the opposite of a refusal. `EI_DATA=3` is a
+value the gABI does not define, and readelf reads such a file as
+little-endian, silently, exiting 0: measured, not assumed. So anything that is
+not `ELFDATA2MSB` is read as little-endian here, and `endian64bad` is the
+input that holds a plausible refusal out. The count of facts is a literal
+rather than a floor, because an attribute dropped from both sides at once is a
+shrinking agreement that a floor set below it cannot see.
+
 ## Status
 
 Works, and agrees with readelf on every fact it prints.
@@ -1102,9 +1152,10 @@ What does not work.
   follow `.gnu_debuglink` either. readelf does both, so this is the one case
   where it prints facts we cannot, and the one case excluded from the test
   matrix for that reason.
-- 32-bit ELF and big-endian ELF are rejected at the magic check. The
-  blockers are the hardcoded `Elf64_Shdr` field offsets and a little-endian-only
-  `rd_fixed`.
+- 32-bit ELF is rejected at `EI_CLASS`. The blocker is the hardcoded
+  `Elf64_Ehdr` and `Elf64_Shdr` field offsets. Big-endian ELF is read: one
+  byte order flag, set off `EI_DATA` before the first multi-byte read, governs
+  the ELF header and the DWARF sections alike.
 - DWARF expressions are not disassembled. `DW_AT_location` prints
   `9 byte block: 03 10 40 00 ...` where readelf prints `(DW_OP_addr: 4010)`.
   Honest, but less useful.

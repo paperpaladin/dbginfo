@@ -52,7 +52,7 @@ host_now=0        # set while a host-dependent input is being checked
 # mute tool, plus the host and agreement totals, plus this check itself. If a host input's passes ever leak
 # into the core counter, or a check is added to a core fixture without the
 # arithmetic being redone, this goes red.
-core_expected=225
+core_expected=232
 ok()   { if [ "$host_now" -eq 1 ]; then hpass=$((hpass+1)); else pass=$((pass+1)); fi
          printf 'ok   %s\n' "$*"; }
 bad()  { fail=$((fail+1))
@@ -2010,13 +2010,13 @@ fi
 
 # ------------------------------------- malformed ELF headers, hand-built
 # Ten diagnostics the reachability check found unreached are answered here.
-# Eight are header refusals: no fixture in this file is a 32-bit ELF, a
-# big-endian one, one that stops inside the ELF header, one with no section
-# headers, or one whose .debug_info is compressed or claims more bytes than the
-# file holds. The corruption sweeps only ever touch the .debug_* sections, and
-# the truncation sweep cuts the file off at the end, so the header fields
-# themselves were never wrong in any input. The other two are a reserved unit
-# length in each of the two sections that hold units.
+# Eight are header refusals: no fixture in this file is a 32-bit ELF, one whose
+# header fields are read in the wrong byte order, one that stops inside the ELF
+# header, one with no section headers, or one whose .debug_info is compressed
+# or claims more bytes than the file holds. The corruption sweeps only ever touch the
+# .debug_* sections, and the truncation sweep cuts the file off at the end, so
+# the header fields themselves were never wrong in any input. The other two
+# are a reserved unit length in each of the two sections that hold units.
 #
 # Each one is tiny with a few bytes patched. The claim is in two halves: we
 # refuse with the message for that field rather than for something else, and
@@ -2051,6 +2051,10 @@ def write(n, f):
 
 
 write('class32', lambda b: b.__setitem__(4, 1))        # EI_CLASS = ELFCLASS32
+# EI_DATA = ELFDATA2MSB on a file whose bytes are little-endian. Big-endian is
+# read now, so this is no longer a refusal on EI_DATA: every multi-byte field
+# in the header comes out byte-swapped and e_shoff lands past the end of the
+# file, which is the same thing readelf makes of it.
 write('bigendian', lambda b: b.__setitem__(5, 2))      # EI_DATA = ELFDATA2MSB
 write('noshdr', lambda b: b.__setitem__(slice(0x28, 0x30), b'\0' * 8))
 write('shentsize', lambda b: struct.pack_into('<H', b, 0x3a, 32))
@@ -2101,7 +2105,7 @@ unpatched file all ten are built from)"
 	fi
 	for spec in \
 	  "class32 1 only 64-bit ELF supported" \
-	  "bigendian 1 only little-endian ELF supported" \
+	  "bigendian 1 does not fit in a" \
 	  "trunchdr 1 truncated ELF header" \
 	  "noshdr 1 no section headers" \
 	  "shentsize 1 implausible e_shentsize 32" \
@@ -2241,6 +2245,244 @@ if [ -n "$refsyn" ]; then
 	fi
 else
 	bad "refsyn: the hand-assembled ref_addr fixture did not build"
+fi
+
+# ----------------------------------------- the same DWARF in both byte orders
+# Every fixture above is little-endian, because gcc on this machine emits
+# nothing else, and until now the program refused anything that was not:
+# EI_DATA != 1 was a refusal, so the whole of rd_fixed had one byte order and
+# no input could say whether that was a choice or an assumption.
+#
+# The fixture is written here rather than compiled, because a big-endian
+# object needs a cross compiler and the suite must not need one. The DWARF is
+# described once and emitted twice, in the two byte orders, so the two files
+# hold the same facts and readelf has to read the same values out of both.
+# That pair is what makes the comparison worth anything: a reader that swaps
+# the ELF header and not the DWARF, or the other way round, agrees with
+# readelf on one file and not the other, and a generator that quietly wrote
+# the same bytes twice fails the third check rather than agreeing twice about
+# nothing.
+cat > "$work/endian.py" <<'ENPY'
+import struct, sys
+
+out, order = sys.argv[1], sys.argv[2]
+# "bad" is little-endian bytes under an EI_DATA the gABI does not define.
+# readelf reads such a file as little-endian, silently, exiting 0, so it is
+# here to hold a refusal out rather than to provoke one.
+E = '>' if order == 'be' else '<'
+EI_DATA = {'le': 1, 'be': 2, 'bad': 3}[order]
+LOW_PC = 0x1122334455667788
+
+
+def u8(v):  return struct.pack('B', v)
+def u16(v): return struct.pack(E + 'H', v)
+def u32(v): return struct.pack(E + 'I', v)
+def u64(v): return struct.pack(E + 'Q', v)
+
+
+def uleb(v):
+    b = b''
+    while True:
+        c = v & 0x7f
+        v >>= 7
+        b += u8(c | (0x80 if v else 0))
+        if not v:
+            return b
+
+
+# .debug_str, with each offset taken as the string goes in.
+strs, stroff = b'', {}
+for s in ('dbginfo endian fixture', 'endian.c', 'subject', 'long int'):
+    stroff[s] = len(strs)
+    strs += s.encode() + b'\0'
+
+# code, tag, has-children, [(attribute, form)]. Between them these reach a
+# 2-byte, a 4-byte and an 8-byte field, which is the whole point: data1 and
+# the LEB128 codes read the same either way round and prove nothing.
+ABBREV = [
+    (1, 0x11, 1, [(0x25, 0x0e), (0x03, 0x0e), (0x13, 0x05), (0x11, 0x01)]),
+    (2, 0x34, 0, [(0x03, 0x0e), (0x3b, 0x05), (0x49, 0x13)]),
+    (3, 0x24, 0, [(0x03, 0x0e), (0x0b, 0x0b), (0x3e, 0x0b)]),
+]
+abbrev = b''
+for code, tag, kids, attrs in ABBREV:
+    abbrev += uleb(code) + uleb(tag) + u8(kids)
+    for a, f in attrs:
+        abbrev += uleb(a) + uleb(f)
+    abbrev += uleb(0) + uleb(0)
+abbrev += uleb(0)
+
+# The variable's DW_FORM_ref4 names the base_type, whose offset depends on the
+# size of the variable DIE, so the body is laid out rather than guessed at.
+hdr_len = 4 + 2 + 1 + 1 + 4      # length, version, unit_type, addr_size, abbrev
+cu = uleb(1) + u32(stroff['dbginfo endian fixture']) \
+     + u32(stroff['endian.c']) + u16(29) + u64(LOW_PC)
+base_at = hdr_len + len(cu) + len(uleb(2) + u32(0) + u16(0) + u32(0))
+cu += uleb(2) + u32(stroff['subject']) + u16(4660) + u32(base_at)
+cu += uleb(3) + u32(stroff['long int']) + u8(8) + u8(0x05)   # DW_ATE_signed
+cu += uleb(0)
+body = u16(5) + u8(1) + u8(8) + u32(0) + cu
+info = u32(len(body)) + body
+
+SECS = [('', 0, b''), ('.debug_abbrev', 1, abbrev), ('.debug_info', 1, info),
+        ('.debug_str', 1, strs), ('.shstrtab', 3, b'')]
+shstr, shname = b'', {}
+for n, _, _ in SECS:
+    shname[n] = len(shstr)
+    shstr += n.encode() + b'\0'
+SECS[4] = ('.shstrtab', 3, shstr)
+
+pos, placed = 64, []
+for n, t, data in SECS:
+    placed.append((n, t, 0 if not n else pos, data))
+    if n:
+        pos += len(data)
+shoff = (pos + 7) & ~7
+
+d = bytearray()
+d += b'\x7fELF' + u8(2) + u8(EI_DATA) + u8(1) + b'\0' * 9
+# ET_REL, and a machine of this byte order (x86-64 or S/390) so that readelf's
+# own header dump is self-consistent and the file is not a thing no linker
+# would ever produce.
+d += u16(1) + u16(22 if order == 'be' else 62) + u32(1)
+d += u64(0) + u64(0) + u64(shoff) + u32(0)
+d += u16(64) + u16(56) + u16(0) + u16(64) + u16(len(SECS)) + u16(4)
+assert len(d) == 64, len(d)
+for n, t, off, data in placed:
+    if n:
+        d += data
+d += b'\0' * (shoff - len(d))
+for n, t, off, data in placed:
+    h = u32(shname[n]) + u32(t) + u64(0) + u64(0)
+    h += u64(off) + u64(len(data) if n else 0)
+    h += u32(0) + u32(0) + u64(1) + u64(0)
+    assert len(h) == 64, len(h)
+    d += h
+open(out, 'wb').write(bytes(d))
+ENPY
+
+# Both dumps reduced to the same list of facts. readelf writes an attribute's
+# value with a prefix naming where the string came from and a parenthesised
+# spelling of an enumerated code; we write neither, and the two formats have
+# nothing else in common. What is compared is the (tag, attribute, value)
+# sequence, so a DIE in the wrong place or an attribute read off by one fails
+# rather than being normalised away.
+cat > "$work/endiancmp.py" <<'ENCPY'
+import re, sys
+
+
+def norm(v):
+    v = v.strip()
+    v = re.sub(r'^\((?:indirect |indexed )?(?:line )?string[^)]*\):\s*', '', v)
+    if len(v) > 1 and v[0] == '"' and v[-1] == '"':
+        v = v[1:-1]
+    return re.split(r'[\t ]*\(', v)[0].strip()
+
+
+def readelf(path):
+    out = []
+    for l in open(path):
+        m = re.match(r'\s*(Length|Version|Abbrev Offset|Pointer Size):\s*'
+                     r'(\S+)', l)
+        if m:
+            out.append('cu %s %d' % (m.group(1).split()[0].lower(),
+                                     int(m.group(2), 0)))
+            continue
+        m = re.match(r'\s*<\d+><[0-9a-f]+>:\s*Abbrev Number:\s*\d+\s*'
+                     r'\((DW_TAG_\w+)\)', l)
+        if m:
+            out.append('tag ' + m.group(1))
+            continue
+        m = re.match(r'\s*<[0-9a-f]+>\s+(DW_AT_\w+)\s*:\s*(.*)', l)
+        if m:
+            out.append('%s %s' % (m.group(1), norm(m.group(2))))
+    return out
+
+
+def ours(path):
+    out = []
+    for l in open(path):
+        m = re.match(r'CU @\S+ len=(\S+) version=(\d+) \S+ abbrev_off=(\S+) '
+                     r'addr_size=(\d+)', l)
+        if m:
+            for k, v in zip(('length', 'version', 'abbrev', 'pointer'),
+                            m.groups()):
+                out.append('cu %s %d' % (k, int(v, 0)))
+            continue
+        m = re.match(r'\s*<\d+><0x[0-9a-f]+>\s*(DW_TAG_\w+)', l)
+        if m:
+            out.append('tag ' + m.group(1))
+            continue
+        m = re.match(r'\s*(DW_AT_\w+)\s*=\s*(.*)', l)
+        if m:
+            out.append('%s %s' % (m.group(1), norm(m.group(2))))
+    return out
+
+
+a = readelf(sys.argv[1]) if sys.argv[3] == 'readelf' else ours(sys.argv[1])
+b = readelf(sys.argv[2]) if sys.argv[4] == 'readelf' else ours(sys.argv[2])
+if a != b:
+    for i in range(max(len(a), len(b))):
+        x = a[i] if i < len(a) else '<end>'
+        y = b[i] if i < len(b) else '<end>'
+        if x != y:
+            print('first difference at fact %d: [%s] vs [%s]' % (i, x, y))
+            break
+    sys.exit(1)
+# The fixture is fixed, so the count is a literal rather than a floor: an
+# attribute dropped from both sides at once is a shrinking agreement, which a
+# floor set below it cannot see.
+if len(a) != 17:
+    print('%d facts, not the 17 the fixture holds' % len(a))
+    sys.exit(1)
+print('%d facts' % len(a))
+ENCPY
+
+for eo in le be bad; do
+	python3 "$work/endian.py" "$work/endian64$eo" "$eo" || {
+		bad "endian64$eo: the generator did not write the fixture"
+		continue
+	}
+	readelf --debug-dump=info "$work/endian64$eo" \
+		>"$work/endian64$eo.re" 2>"$work/endian64$eo.err"
+	erc=$?
+	ecu=$(grep -c 'Compilation Unit @' "$work/endian64$eo.re")
+	if [ "$erc" -ne 0 ] || [ -s "$work/endian64$eo.err" ]; then
+		bad "endian64$eo oracle: readelf exited $erc with" \
+		    "$(wc -c < "$work/endian64$eo.err") bytes on stderr, so" \
+		    "the fixture is malformed rather than merely big-endian"
+		continue
+	elif [ "$ecu" -ne 1 ]; then
+		bad "endian64$eo oracle: readelf read $ecu compilation units," \
+		    "expected 1"
+		continue
+	else
+		ok "endian64$eo oracle (readelf reads one CU, silent on stderr)"
+	fi
+	"$DD" --info "$work/endian64$eo" >"$work/endian64$eo.mine" 2>>"$diag"
+	emrc=$?
+	ediff=$(python3 "$work/endiancmp.py" "$work/endian64$eo.re" \
+		"$work/endian64$eo.mine" readelf ours 2>&1)
+	if [ "$emrc" -ne 0 ]; then
+		bad "endian64$eo: dbginfo exited $emrc"
+	elif [ -n "${ediff##*facts}" ] || [ -z "$ediff" ]; then
+		bad "endian64$eo: $ediff"
+	else
+		agree=$((agree + 1))
+		ok "endian64$eo ($ediff agree with readelf, exit 0)"
+	fi
+done
+# Without this the two halves above could each agree with readelf about a
+# different unit, which is what a generator writing little-endian bytes under
+# a big-endian ELF header would produce.
+epair=$(python3 "$work/endiancmp.py" "$work/endian64le.re" \
+	"$work/endian64be.re" readelf readelf 2>&1)
+if [ -n "${epair##*facts}" ] || [ -z "$epair" ]; then
+	bad "endian pair: readelf reads different DWARF out of the two" \
+	    "fixtures, so they are not the same unit in two byte orders:" \
+	    "$epair"
+else
+	ok "endian pair (readelf reads the same $epair from both byte orders)"
 fi
 
 # --------------------------------------------- the harness's own assertions
@@ -2569,11 +2811,11 @@ fi
 #
 # The host side is 9 per input rather than a literal, because all four host
 # inputs are real binaries and a clone has none of them.
-if [ "$agree" -eq 67 ] && [ "$hagree" -eq "$((nhost * 11))" ]; then
+if [ "$agree" -eq 70 ] && [ "$hagree" -eq "$((nhost * 11))" ]; then
 	ok "agreement count ($agree core, $hagree host)"
 else
 	bad "agreement count: $agree core and $hagree host checks compared a" \
-	    "fact against readelf, expected 67 and $((nhost * 11))"
+	    "fact against readelf, expected 70 and $((nhost * 11))"
 fi
 
 # Gate the two counters against each other. The literal above is the number

@@ -57,14 +57,25 @@ static const uint8_t *rd_take(Rd *r, size_t n)
 	return p;
 }
 
+/* Byte order of the file being read, set once by elf_load off EI_DATA before
+ * any multi-byte read happens. A global rather than a field on Rd because
+ * every cursor in the program reads the one file named on the command line,
+ * and threading it through rd_at's thirty-odd call sites would be the same
+ * fact written out thirty times. */
+static int g_be;
+
 static uint64_t rd_fixed(Rd *r, unsigned n)
 {
 	const uint8_t *p = rd_take(r, n);
 	if (!p)
 		return 0;
 	uint64_t v = 0;
-	for (unsigned i = 0; i < n; i++)	/* little-endian only */
-		v |= (uint64_t)p[i] << (8 * i);
+	if (g_be)
+		for (unsigned i = 0; i < n; i++)
+			v = (v << 8) | p[i];
+	else
+		for (unsigned i = 0; i < n; i++)
+			v |= (uint64_t)p[i] << (8 * i);
 	return v;
 }
 
@@ -648,13 +659,21 @@ static void elf_load(Elf *e, const char *path)
 		die("%s: too short to be an ELF file", path);
 	if (memcmp(id, "\177ELF", 4) != 0)
 		die("%s: not an ELF file (bad magic)", path);
-	/* shortcut: ELFCLASS64 little-endian only. 32-bit and big-endian ELF
-	 * need a second set of header offsets and a byte-swapping reader;
-	 * upgrade path is to parameterise rd_fixed and the shdr offsets. */
+	/* shortcut: ELFCLASS64 only. 32-bit ELF needs a second set of header
+	 * offsets; upgrade path is to parameterise the shdr offsets below. */
 	if (id[4] != 2)
 		die("%s: only 64-bit ELF supported (EI_CLASS=%u)", path, id[4]);
-	if (id[5] != 1)
-		die("%s: only little-endian ELF supported (EI_DATA=%u)", path, id[5]);
+	/* EI_DATA decides the byte order of everything that follows, the ELF
+	 * header and the DWARF sections alike, so it is set before the first
+	 * multi-byte read. A big-endian object's DWARF is big-endian too:
+	 * nothing below distinguishes the two, which is the point.
+	 *
+	 * Only ELFDATA2MSB is treated as big-endian, and anything else as
+	 * little-endian, rather than refusing a value the gABI does not
+	 * define. readelf reads a file with EI_DATA=3 as little-endian,
+	 * silently and exiting 0, measured; refusing it would be our own
+	 * authority against the oracle's, which is the false-reject shape. */
+	g_be = (id[5] == 2);
 
 	r.pos = 0x28;
 	uint64_t shoff = rd_u64(&r);
