@@ -85,6 +85,14 @@ secread: dbginfo.c dbginfo
 # exitcode=86 is only consulted when UBSan halts, so requiring exactly 86
 # distinguishes halting from printing: without halt_on_error the same probe
 # exits 0.
+#
+# The gate makes a second claim since the array was cut from 256 entries to
+# 255. opcode_base is one byte and every read is std_len[op] with
+# op < opcode_base, so no input can form an index above 254 and a 256th entry
+# is a byte no path can reach. The probe reads index 255, which is one past the
+# end only while the array is 255 long: at 256 it is an ordinary in-bounds
+# read, UBSan says nothing, and this target reports exit 0 instead of 86.
+# Measured both ways.
 ubshalt: dbginfo.c dbginfo
 	@$(CC) -std=c11 -Wall -Wextra $(ASAN) -DDBGINFO_PLANT_UBSAN \
 	  -o dbginfo-ubsprobe dbginfo.c
@@ -96,8 +104,10 @@ ubshalt: dbginfo.c dbginfo
 	  echo '[ubshalt] UBSan halts on a report rather than printing and going on'; \
 	else \
 	  echo "FAIL [ubshalt] a read one past a fixed array exited $$rc, not 86:"; \
-	  echo '      UBSan is reporting and continuing, so a finding during'; \
-	  echo '      make test-asan would print to stderr and leave the suite green'; \
+	  echo '      either UBSan is reporting and continuing, so a finding'; \
+	  echo '      during make test-asan would print to stderr and leave the'; \
+	  echo '      suite green, or std_len is wider than any index an input'; \
+	  echo '      can form and the read at 255 is inside it after all'; \
 	  rm -f dbginfo-ubsprobe; exit 1; \
 	fi
 	@rm -f dbginfo-ubsprobe

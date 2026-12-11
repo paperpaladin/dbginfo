@@ -848,6 +848,23 @@ Ranked, strongest first:
       down as the worse outcome it is, with the note that the fit bound is now
       the only check standing there. No change to the 225.
 
+- [x] Cut std_len to the width any input can index
+      why: vtparse found a guard it could delete without the suite or either
+      sanitizer noticing, because the bit it declined to set was 1u << 16 in
+      a 16-bit mask. A width and a count both written as constants is the
+      shape, and dbginfo had one.
+      done: std_len was 256 bytes. opcode_base comes from rd_u8, so it is at
+      most 255, and every read is std_len[op] with op < opcode_base, so no
+      input can form an index above 254. The 256th entry was a byte no path
+      could reach, and a read of such a byte is a read inside a live object
+      that no sanitizer can see.
+      No new target. The ubshalt plant read sizeof std_len and now reads 255,
+      which is one past the end only while the array is 255 long, so the
+      existing gate carries the second claim: restoring the 256 gives
+      "FAIL [ubshalt] a read one past a fixed array exited 0, not 86".
+      Its failure message names both causes now, since one line was
+      diagnosing only the first. No behaviour change and no new checks, 240.
+
 ### Milestone 2 - constructs we currently decline
 
 - [ ] Disassemble DWARF expressions in `DW_AT_location` / `DW_AT_frame_base`

@@ -968,11 +968,22 @@ a finding can reach stderr while the program exits 0 and a harness comparing
 stdout and exit statuses stays green: `psh` passed a whole suite that way with
 "index 16 out of bounds" printed and nothing reading it. `make test-asan` sets
 `halt_on_error=1`, and `make ubshalt` is the claim that the setting does what
-it says: a deliberate read one past `std_len[256]` in the line-program reader,
+it says: a deliberate read one past `std_len` in the line-program reader,
 which must exit exactly 86. `exitcode=86` is consulted only when UBSan halts,
 so 86 separates halting from printing, and dbginfo's own statuses are 0, 1 and
 2 while ASan's report here exits 1. Dropping `halt_on_error` from that one line
 gives `FAIL [ubshalt] a read one past a fixed array exited 1, not 86`.
+
+That array was 256 bytes and is 255. `opcode_base` comes from `rd_u8`, so it
+is at most 255, and the only reads are `std_len[op]` with `op < opcode_base`,
+so no input can form an index above 254. The 256th entry was a byte no path
+could reach, and a read of a byte like that is a read inside a live object
+that no sanitizer can see: the width and the count were both constants and
+they did not agree. `vtparse` found the same shape as a guard declining to set
+`1u << 16` in a 16-bit mask, where the bit is zero. The gate now reads index
+255, which is one past the end only while the array is 255 long, so it makes
+the second claim as well: restoring the 256 gives `FAIL [ubshalt] a read one
+past a fixed array exited 0, not 86`, measured.
 
 That plant is also the answer to the other half of the buffer question. ASan
 cannot see it at all: `std_len` is a local array and the read stays inside the

@@ -1820,7 +1820,14 @@ static int dump_line_prog(Elf *e, Rd *r, uint64_t unit_off, int verbose)
 		        min_inst, line_range, opcode_base, max_ops, cu.addr_size);
 		return 0;
 	}
-	uint8_t std_len[256] = { 0 };
+	/* 255, not 256. opcode_base comes from rd_u8, so it is at most 255,
+	 * and the only reads are std_len[op] where op < opcode_base, so no
+	 * input can form an index above 254. A 256th entry is a byte no code
+	 * path can reach, which means a read of it is a read inside a live
+	 * object and no sanitizer can see it: the width and the count are both
+	 * constants here and they did not agree. The ubshalt gate below reads
+	 * index 255 for exactly that reason. */
+	uint8_t std_len[255] = { 0 };
 #ifdef DBGINFO_PLANT_UBSAN
 	/* Not a defect: a deliberate read one past a fixed array, compiled in
 	 * only for `make ubshalt`. ASan cannot see this one at all, since it is
@@ -1829,7 +1836,12 @@ static int dump_line_prog(Elf *e, Rd *r, uint64_t unit_off, int verbose)
 	 * passed a whole suite with a sanitizer finding on stderr. The gate
 	 * requires the run to halt, not merely to complain. */
 	{
-		volatile size_t plant = sizeof std_len;
+		/* 255 rather than sizeof: the array is 255 long because 255 is
+		 * the first index no input can form, so this read is one past
+		 * the end only while that is true. At the 256 the array used
+		 * to be, the same read is in bounds, UBSan says nothing and
+		 * this gate reports exit 0 instead of 86. */
+		volatile size_t plant = 255;
 		fprintf(stderr, "dbginfo: probe: byte past std_len = 0x%02x\n",
 		        std_len[plant]);
 	}
