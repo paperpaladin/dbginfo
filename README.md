@@ -327,13 +327,15 @@ ok   DIE-stream sweep mutants (31, all distinct and none equal to the file they 
 ok   DIE-stream sweep (62 runs over 31 mutated abbrev codes and attribute bytes, 28 rejected, 0 crashed or hung)
 ok   DIE-stream accepts classified (34 accepted, readelf objects to 8 of them, each named in our output)
 ok   DIE-stream halves (13 abbrev-code and 18 attribute-byte mutants, floors 10 and 10)
+ok   help text (names every class and byte order the program accepts: big-endian ELF32 ELF64 little-endian )
+ok   dependencies (no libelf, libdwarf, libdw, libbfd or libzstd linked)
 ok   harness_floors_fire (15 FAIL, exit 1, at least 10, 10 named)
 ok   harness_report_fires (12 FAIL, exit 1, at least 12, 12 named)
 ok   harness_exit_checks_fire (18 FAIL, exit 1, at least 17, 18 named)
 ok   harness_oracle_fires (1 FAIL, exit 1, at least 1, 1 named)
 ok   directory argument errors cleanly
 ok   diagnostics reached (40 of 42 error paths in dbginfo.c; the 2 unreached are written down with a reason each)
-ok   self_run_goes_red (against a mute tool: 142 passed, 167 failed, exit 1)
+ok   self_run_goes_red (against a mute tool: 142 passed, 169 failed, exit 1)
 ok   host total (4 host inputs, 120 checks)
 ok   agreement count (83 core, 48 host)
 ok   required constructs (35 of 35 reached by the fixtures built here)
@@ -341,16 +343,16 @@ ok   ranges floor (12 address ranges over the fixtures built here)
 ok   rngsyn oracle (readelf resolves the pair against the root's DW_AT_low_pc: 0x1122334455667798-0x11223344556677a8 )
 ok   rngsyn (18 facts agree with readelf, exit 0)
 ok   rngsyn base (offset pair resolved against the root's low_pc, same two addresses as readelf)
-ok   core total (264 checks from inputs built here)
+ok   core total (266 checks from inputs built here)
 
 plus 120 passed from inputs this machine happens to have: d64 cpp5 c5 wild
 of which 83 and 48 compare a fact against readelf; the rest read one
 tool alone, sweep for crashes, or check this file
-264 passed, 0 failed
+266 passed, 0 failed
 ```
 
-Two numbers, and which one is which matters more than either. 384 checks ran.
-264 of them come from inputs this file builds from source, and that is the
+Two numbers, and which one is which matters more than either. 386 checks ran.
+266 of them come from inputs this file builds from source, and that is the
 headline, because it is the figure a fresh clone reproduces on any machine
 with gcc. The other 120 come from four inputs that are host state: `-gdwarf64`
 needs gcc 11, `cpp5` needs g++, `c5` needs clang, and `wild` is whatever
@@ -366,11 +368,11 @@ arriving with the host, which is what `classv` and `zstdf` were each found
 doing.
 
 Re-measured on a fresh clone with the four conditions forced false, after the
-figures moved: `264 passed, 0 failed`, the same headline as here, with
+figures moved: `266 passed, 0 failed`, the same headline as here, with
 `host total (0 host inputs, 0 checks)`, a `plus` line reading 0, and four
 `SKIP` lines naming 64-bit DWARF, templates and `DW_AT_specification`,
 `DW_FORM_strx`/`addrx` with the `str_offsets_base` prescan, and the
-third-party producer. A clone with all four present prints the 264 and 120 in
+third-party producer. A clone with all four present prints the 266 and 120 in
 the transcript above. `core total` gates the two counters against each other against a
 literal written beside them in `t/run.sh`: deleting the line that routes a
 host input's passes into the host counter gives `FAIL core total: counted 238,
@@ -387,18 +389,18 @@ now gives `FAIL host total: 4 host inputs accounted for 4 checks, expected
 88`, measured when the host contributed 88. On a clone with no g++, no clang, no gcc 11 and no third-party binary it
 expects 0 of them and says so.
 
-A third number says what the headline is not. Of the 264 core checks, 83 put
+A third number says what the headline is not. Of the 266 core checks, 83 put
 a fact dbginfo printed beside the same fact from readelf: eleven comparisons on
 each of the six fixtures built here, plus the one `abbrevsyn` can make and the
 six the class-and-byte-order fixtures make. The
-other 181 read readelf alone (the eleven floors, `oracle_clean`, the
+other 183 read readelf alone (the eleven floors, `oracle_clean`, the
 required-construct list and the two oracle preconditions), or dbginfo
 alone (its four exit statuses and the three sweeps), or both without comparing
 a fact (the shrink-accept classification, which asks readelf whether it
 objects to the same mutant, and the nested-base pair), or neither
 (`check_count`, the two totals, this file running itself against a mute
 tool, and the diagnostic-reachability check). Every one of them can fail and several have, but none of them is an
-agreement with readelf, and `264 passed` should not be read as 264 of those.
+agreement with readelf, and `266 passed` should not be read as 266 of those.
 `sqlr` is where this question comes from: 52 of its 194 "agreements with
 SQLite" turned out never to invoke the program under test at all.
 
@@ -1291,6 +1293,32 @@ it printed no count at all, the mutant-count check compared 0 against an empty
 string and reported `ok`, and the shell glob iterated once over a filename
 that does not exist. The generator's status is read now and the glob is
 guarded.
+
+### What the program said about itself
+
+Found by reading the source, not by a failing check, which is the reason the
+two checks below now exist. `dbginfo.c` opened with "parse ELF64 + DWARF 4/5"
+and "no libelf, no libdwarf, no zlib", and `usage()` ended with "DWARF 2-5,
+64-bit little-endian ELF". Every one of those had been false for several
+commits: the program reads ELF32, reads both byte orders, and links zlib.
+Nothing in the suite read the help text past its exit status, and nothing read
+the dependency list at all. `cmark`'s README carried a claim of the same kind
+for months.
+
+The help text is checked against what the program ACCEPTS rather than against
+a literal. Each of the four class-and-byte-order fixtures that is accepted
+contributes the tokens for its class and its byte order, and every token has
+to appear in `--help`. Support that grows without the text following it fails
+here, which is the direction that misleads whoever runs `--help`: restoring
+the old line gives `FAIL help text: the program accepts input the text does
+not name: ELF32 ELF64 big-endian is missing from --help`.
+
+The dependency check reads `ldd` and requires no `libelf`, `libdwarf`,
+`libdw`, `libbfd` or `libzstd`. zlib is linked on purpose and named in the
+claim; a DWARF or ELF library would mean the bytes are not being decoded here,
+which is the premise. Widening the pattern to catch `libz` as well gives `FAIL
+dependencies: ... links libz.so.1`, measured, so the check is known to fire.
+It skips loudly where there is no `ldd`.
 
 ## Status
 

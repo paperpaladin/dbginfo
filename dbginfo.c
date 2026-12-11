@@ -1,13 +1,14 @@
-/* dbginfo - parse ELF64 + DWARF 4/5 debug info and print a readable dump.
+/* dbginfo - parse ELF + DWARF 2-5 debug info and print a readable dump.
  *
- * No libelf, no libdwarf, no zlib: every byte is decoded here. The input is
+ * No libelf, no libdwarf: every byte of the DWARF is decoded here. zlib is
+ * linked, for SHF_COMPRESSED sections and nothing else. The input is
  * untrusted (a truncated or hostile object file is a normal case, not an
  * exception), so the whole file is read into one buffer and every read goes
  * through a bounds-checked cursor that latches an error flag instead of
  * trapping. A parse failure must print a diagnostic and exit nonzero; it must
  * never crash, read out of bounds, or spin.
  *
- * C11, gcc, x86-64 little-endian only.
+ * C11, gcc. ELF32 and ELF64, little-endian and big-endian.
  */
 #define _POSIX_C_SOURCE 200809L
 #include <stdio.h>
@@ -2451,7 +2452,8 @@ static void usage(FILE *f)
 	      "  --line-headers  --line plus directory and file tables\n"
 	      "  --all           --sections --abbrev --info --line-headers\n"
 	      "\n"
-	      "default is --info. DWARF 2-5, 64-bit little-endian ELF.\n", f);
+	      "default is --info. DWARF 2-5, ELF32 and ELF64,\n"
+	      "little-endian and big-endian.\n", f);
 }
 
 int main(int argc, char **argv)

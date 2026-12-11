@@ -53,7 +53,7 @@ host_now=0        # set while a host-dependent input is being checked
 # mute tool, plus the host and agreement totals, plus this check itself. If a host input's passes ever leak
 # into the core counter, or a check is added to a core fixture without the
 # arithmetic being redone, this goes red.
-core_expected=264
+core_expected=266
 ok()   { if [ "$host_now" -eq 1 ]; then hpass=$((hpass+1)); else pass=$((pass+1)); fi
          printf 'ok   %s\n' "$*"; }
 bad()  { fail=$((fail+1))
@@ -2988,6 +2988,71 @@ if python3 "$work/zbad.py" "$work/zlib64le" "$work/elfmut"; then
 else
 	bad "zbad: could not build the four broken compressed fixtures"
 fi
+# ------------------------------- the two claims the program makes about itself
+# Found by reading the source rather than by a failing check, which is the
+# point of the pair below. dbginfo.c opened with "parse ELF64 + DWARF 4/5" and
+# "no libelf, no libdwarf, no zlib", and usage() ended with "DWARF 2-5, 64-bit
+# little-endian ELF", all of which had been false for several commits: the
+# program reads ELF32, reads both byte orders, and links zlib. Nothing in this
+# file read the help text past its exit status, and nothing read the
+# dependency list at all. That is the shape cmark's README had for months.
+#
+# The help text is checked against what the program ACCEPTS, not against a
+# literal: each fixture that is accepted contributes the tokens for its class
+# and byte order, and every one of those has to appear in the text. So support
+# that grows without the text following it fails here, which is the direction
+# that misleads whoever runs --help.
+helpout=$("$DD" --help 2>/dev/null)
+hneed=""
+for hspec in "endian64le ELF64 little-endian" "endian32le ELF32 little-endian" \
+             "endian64be ELF64 big-endian" "endian32be ELF32 big-endian"; do
+	hf=${hspec%% *}; hrest=${hspec#* }
+	if "$DD" --info "$work/$hf" >/dev/null 2>&1; then
+		hneed="$hneed $hrest"
+	fi
+done
+hmissing=""
+for ht in $hneed; do
+	case "$helpout" in
+	*"$ht"*) ;;
+	*) hmissing="$hmissing $ht" ;;
+	esac
+done
+if [ -z "$hneed" ]; then
+	bad "help text: no class-and-byte-order fixture was accepted, so the" \
+	    "text was compared against nothing"
+elif [ -n "$hmissing" ]; then
+	bad "help text: the program accepts input the text does not name:" \
+	    "$(printf '%s' "$hmissing" | tr ' ' '\n' | sort -u | tr '\n' ' ')" \
+	    "is missing from --help"
+else
+	ok "help text (names every class and byte order the program accepts:\
+$(printf '%s' "$hneed" | tr ' ' '\n' | sort -u | tr '\n' ' '))"
+fi
+
+# "No libelf, no libdwarf" is the first claim in dbginfo.c and the contract in
+# PLAN.md, and it was never read. zlib is linked on purpose and named; a DWARF
+# or ELF library would mean the program is not decoding the bytes itself,
+# which is the whole premise.
+if ! command -v ldd >/dev/null; then
+	printf 'SKIP no ldd, so the "no libelf, no libdwarf" claim in\n'
+	printf '     dbginfo.c went unchecked\n'
+elif ! lddout=$(ldd "$DD" 2>&1); then
+	bad "dependencies: ldd failed on $DD, so the claim that no DWARF or" \
+	    "ELF library is linked was not checked"
+else
+	lddbad=$(printf '%s\n' "$lddout" \
+		| grep -oE 'lib(elf|dwarf|dw|bfd|zstd)[-.][^ ]*' | sort -u \
+		| tr '\n' ' ')
+	if [ -n "$lddbad" ]; then
+		bad "dependencies: $DD links $lddbad, so \"no libelf, no" \
+		    "libdwarf\" is not true of this build"
+	else
+		ok "dependencies (no libelf, libdwarf, libdw, libbfd or" \
+		   "libzstd linked)"
+	fi
+fi
+
 # --------------------------------------------- the harness's own assertions
 # Every green line above is a claim that an assertion ran and agreed. Nothing
 # in the file could tell that apart from an assertion that no longer fires at

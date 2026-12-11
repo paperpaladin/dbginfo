@@ -15,9 +15,9 @@ reads a 64-bit little-endian ELF file, finds `.debug_info`, `.debug_abbrev`,
 - the line-number program run to completion as `row file=... line=... addr=...`
   (`--line`), optionally with the directory and file tables (`--line-headers`).
 
-Pure C11 in one file, built by gcc with no libraries beyond libc: no libelf, no
-libdwarf, no zlib. Exit 0 on a clean parse, 1 on a parse error or unreadable
-input, 2 on a usage error.
+Pure C11 in one file, built by gcc with no libraries beyond libc and zlib: no
+libelf, no libdwarf, and zlib only for SHF_COMPRESSED sections. Exit 0 on a
+clean parse, 1 on a parse error or unreadable input, 2 on a usage error.
 
 ## Hard invariant
 
@@ -864,6 +864,31 @@ Ranked, strongest first:
       "FAIL [ubshalt] a read one past a fixed array exited 0, not 86".
       Its failure message names both causes now, since one line was
       diagnosing only the first. No behaviour change and no new checks, 240.
+
+- [x] Read the two claims the program makes about itself
+      why: zstdf found two refusals whose own comments said they cannot fail,
+      with nothing connecting those comments to the coverage question. The
+      same question asked of every claim in dbginfo.c found three that were
+      simply false.
+      done: dbginfo.c opened with "parse ELF64 + DWARF 4/5" and "no libelf,
+      no libdwarf, no zlib", and usage() ended with "DWARF 2-5, 64-bit
+      little-endian ELF". All three had been false for several commits: the
+      program reads ELF32, reads both byte orders and links zlib. Nothing
+      read the help text past its exit status and nothing read the dependency
+      list at all, which is the shape cmark's README had for months.
+      The help text is checked against what the program ACCEPTS, not against
+      a literal: each of the four class-and-byte-order fixtures that is
+      accepted contributes the tokens for its class and byte order, and every
+      one has to appear in --help. Restoring the old line gives "FAIL help
+      text: the program accepts input the text does not name: ELF32 ELF64
+      big-endian is missing from --help".
+      The dependency check reads ldd and forbids libelf, libdwarf, libdw,
+      libbfd and libzstd. Widening the pattern to libz as well fires it,
+      measured, so it is known not to be a decoration. It skips loudly with
+      no ldd.
+      The other measurement claims in the file were re-read and all three
+      still hold: the two deleted refusals that could not fire and the
+      LEB128 bit-width note. 264 -> 266 core checks, no new comparisons.
 
 ### Milestone 2 - constructs we currently decline
 
