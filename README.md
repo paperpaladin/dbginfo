@@ -1,10 +1,11 @@
 # dbginfo
 
-A single-file C11 program that parses ELF32 and ELF64 section headers, of
-either byte order, and decodes DWARF 2
-through 5 debug information - compilation units, abbreviation tables, the DIE
-tree with attribute values, and the line-number program - with no libelf and
-no libdwarf. zlib is linked, for `SHF_COMPRESSED` sections and nothing else.
+A single-file C11 program that reads ELF section headers, either class and
+either byte order, and decodes DWARF 2 through 5 debug information:
+compilation units, abbreviation tables, the DIE tree with attribute values,
+the address ranges a `DW_AT_ranges` points at, and the line-number program.
+No libelf and no libdwarf. zlib is linked, for `SHF_COMPRESSED` sections and
+nothing else.
 
 ```
 $ cat hello.c

@@ -3,9 +3,11 @@
 ## Contract
 
 `dbginfo [--sections] [--abbrev] [--info] [--line] [--line-headers] [--all] FILE`
-reads a 64-bit little-endian ELF file, finds `.debug_info`, `.debug_abbrev`,
-`.debug_str`, `.debug_line_str`, `.debug_line` (plus `.debug_str_offsets` and
-`.debug_addr` when present), and prints:
+reads an ELF file of either class and either byte order, finds `.debug_info`,
+`.debug_abbrev`, `.debug_str`, `.debug_line_str`, `.debug_line` (plus
+`.debug_str_offsets`, `.debug_addr`, `.debug_rnglists` and `.debug_ranges`
+when present), decompressing any of them that is `SHF_COMPRESSED`, and
+prints:
 
 - the ELF section header table (`--sections`),
 - every abbreviation table, with tags, attributes, forms and
@@ -65,14 +67,16 @@ Ranked, strongest first:
 
 ## Non-goals
 
-- Linking libelf, libdwarf, zlib or anything else. Compressed sections get a
-  diagnostic naming `objcopy --decompress-debug-sections`, not a decompressor.
-- 32-bit ELF, big-endian ELF, non-ELF containers (Mach-O, PE).
+- Linking libelf, libdwarf or anything else. zlib is linked, for
+  `SHF_COMPRESSED` sections and nothing else; `ELFCOMPRESS_ZSTD` gets a
+  refusal rather than libzstd, and `.zdebug_*` is not recognised at all.
+- Non-ELF containers (Mach-O, PE).
 - Following `DW_AT_dwo_name` into `.dwo` files, or `.gnu_debuglink` into
   separate debug files. readelf does; we print the skeleton unit and stop.
-- Expanding `.debug_loclists`, `.debug_rnglists`, `.debug_loc`,
-  `.debug_ranges`, `.debug_frame`, `.debug_macro`, `.debug_names`,
-  `.debug_pubnames`. We print the index or section offset that points at them.
+- Expanding `.debug_loclists`, `.debug_loc`, `.debug_frame`, `.debug_macro`,
+  `.debug_names`, `.debug_pubnames`. We print the index or section offset that
+  points at them. `.debug_rnglists` and `.debug_ranges` are expanded, for
+  `DW_AT_ranges`.
 - Disassembling DWARF expressions. `DW_AT_location` prints its bytes; readelf
   prints `DW_OP_addr: 4010`.
 - Rendering enumerated attribute values other than the four Milestone 2
